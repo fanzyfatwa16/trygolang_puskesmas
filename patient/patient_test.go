@@ -207,7 +207,7 @@ func TestServiceRegister(t *testing.T) {
 }
 
 func TestUpdatePatientName(t *testing.T) {
-	// Ensure nil pointer does not panic.
+	// Pastikan pointer nil tidak menyebabkan panic.
 	UpdatePatientName(nil, "Nama Baru")
 
 	p := &Patient{ID: 1, FullName: "Nama Lama"}

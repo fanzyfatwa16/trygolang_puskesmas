@@ -104,11 +104,17 @@ func TestParsePagination(t *testing.T) {
 	}
 }
 
-func TestMaskBPJS(t *testing.T) {
-	got := MaskBPJS("0001234567890")
-	want := "0001******890"
-	if got != want {
-		t.Fatalf("MaskBPJS = %q, want %q", got, want)
+func TestMasking(t *testing.T) {
+	tests := []struct{ name, got, want string }{
+		{"BPJS", MaskBPJS("0001234567890"), "0001*****7890"},
+		{"NIK", MaskNIK("3201010101900001"), "3201********0001"},
+		{"nilai pendek", MaskNIK("12345678"), "********"},
+		{"kosong", MaskNIK(""), ""},
+	}
+	for _, tc := range tests {
+		if tc.got != tc.want {
+			t.Errorf("%s: got %q, want %q", tc.name, tc.got, tc.want)
+		}
 	}
 }
 

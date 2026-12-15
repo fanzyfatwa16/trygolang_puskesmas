@@ -31,6 +31,7 @@ func (h *Handler) RegisterRoutes(rg *gin.RouterGroup) {
 		patients.POST("", h.RegisterPatient)
 		patients.GET("", h.ListPatients)
 		patients.GET("/:id", h.GetPatientByID)
+		patients.PUT("/:id", h.UpdatePatient)
 	}
 
 	// Alias rute sesuai soal latihan Hari ke-2 (POST /api/v1/master/patients/search-bpjs).
@@ -55,8 +56,7 @@ func (h *Handler) RegisterRoutes(rg *gin.RouterGroup) {
 // ValidateBPJS menangani POST /api/v1/patients/validate-bpjs.
 func (h *Handler) ValidateBPJS(c *gin.Context) {
 	var req ValidateBPJSRequest
-	if err := c.ShouldBindJSON(&req); err != nil {
-		response.Error(c, http.StatusBadRequest, "format JSON tidak valid", nil)
+	if !bindJSON(c, &req) {
 		return
 	}
 
@@ -72,8 +72,7 @@ func (h *Handler) ValidateBPJS(c *gin.Context) {
 // RegisterPatient menangani POST /api/v1/patients.
 func (h *Handler) RegisterPatient(c *gin.Context) {
 	var req CreatePatientRequest
-	if err := c.ShouldBindJSON(&req); err != nil {
-		response.Error(c, http.StatusBadRequest, "format JSON tidak valid", nil)
+	if !bindJSON(c, &req) {
 		return
 	}
 
@@ -117,8 +116,7 @@ func (h *Handler) ListPatients(c *gin.Context) {
 // SearchPatientByNIK menangani POST /api/v1/patients/search (NIK di JSON body, No PII in URL).
 func (h *Handler) SearchPatientByNIK(c *gin.Context) {
 	var req SearchPatientRequest
-	if err := c.ShouldBindJSON(&req); err != nil {
-		response.Error(c, http.StatusBadRequest, "format JSON tidak valid", nil)
+	if !bindJSON(c, &req) {
 		return
 	}
 
@@ -134,8 +132,7 @@ func (h *Handler) SearchPatientByNIK(c *gin.Context) {
 // SearchPatientByBPJS menangani POST /api/v1/patients/search-bpjs dan /api/v1/master/patients/search-bpjs.
 func (h *Handler) SearchPatientByBPJS(c *gin.Context) {
 	var req SearchBPJSRequest
-	if err := c.ShouldBindJSON(&req); err != nil {
-		response.Error(c, http.StatusBadRequest, "format JSON tidak valid", nil)
+	if !bindJSON(c, &req) {
 		return
 	}
 
@@ -159,11 +156,26 @@ func (h *Handler) GetPatientByID(c *gin.Context) {
 	response.OK(c, "data pasien ditemukan", ToPatientResponse(p))
 }
 
+// UpdatePatient menangani PUT /api/v1/patients/:id.
+func (h *Handler) UpdatePatient(c *gin.Context) {
+	var req UpdatePatientRequest
+	if !bindJSON(c, &req) {
+		return
+	}
+
+	p, err := h.svc.UpdatePatient(c.Request.Context(), middleware.GetTenantID(c), c.Param("id"), req)
+	if err != nil {
+		handleServiceError(c, err)
+		return
+	}
+
+	response.OK(c, "data pasien berhasil diperbarui", ToPatientResponse(p))
+}
+
 // CreateClinic menangani POST /api/v1/clinics.
 func (h *Handler) CreateClinic(c *gin.Context) {
 	var req CreateClinicRequest
-	if err := c.ShouldBindJSON(&req); err != nil {
-		response.Error(c, http.StatusBadRequest, "format JSON tidak valid", nil)
+	if !bindJSON(c, &req) {
 		return
 	}
 
@@ -201,8 +213,7 @@ func (h *Handler) ListClinics(c *gin.Context) {
 // CreateDoctor menangani POST /api/v1/doctors.
 func (h *Handler) CreateDoctor(c *gin.Context) {
 	var req CreateDoctorRequest
-	if err := c.ShouldBindJSON(&req); err != nil {
-		response.Error(c, http.StatusBadRequest, "format JSON tidak valid", nil)
+	if !bindJSON(c, &req) {
 		return
 	}
 

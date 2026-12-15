@@ -8,19 +8,19 @@ import (
 )
 
 var (
-	// ErrInvalidNIK indicates the NIK does not consist of exactly 16 digits.
+	// ErrInvalidNIK menandakan NIK tidak terdiri dari tepat 16 digit.
 	ErrInvalidNIK = errors.New("NIK harus terdiri dari tepat 16 digit angka")
-	// ErrInvalidBPJS indicates the BPJS number does not consist of exactly 13 digits.
+	// ErrInvalidBPJS menandakan nomor BPJS tidak terdiri dari tepat 13 digit.
 	ErrInvalidBPJS = errors.New("nomor BPJS harus terdiri dari tepat 13 digit angka")
-	// ErrInvalidGender indicates the gender is neither "L" nor "P".
+	// ErrInvalidGender menandakan gender bukan "L" atau "P".
 	ErrInvalidGender = errors.New("gender harus bernilai 'L' atau 'P'")
-	// ErrEmptyFullName indicates the patient's full name is empty.
+	// ErrEmptyFullName menandakan nama lengkap kosong.
 	ErrEmptyFullName = errors.New("nama lengkap wajib diisi")
-	// ErrInvalidBirthDate indicates the birth date is malformed or in the future.
+	// ErrInvalidBirthDate menandakan tanggal lahir salah format atau di masa depan.
 	ErrInvalidBirthDate = errors.New("tanggal lahir harus berformat YYYY-MM-DD dan valid")
-	// ErrDuplicateNIK indicates a patient with the same NIK is already registered.
+	// ErrDuplicateNIK menandakan NIK sudah terdaftar.
 	ErrDuplicateNIK = errors.New("pasien dengan NIK tersebut sudah terdaftar")
-	// ErrPatientNotFound indicates no patient matches the lookup criteria.
+	// ErrPatientNotFound menandakan pasien tidak ditemukan.
 	ErrPatientNotFound = errors.New("pasien tidak ditemukan")
 )
 
@@ -29,7 +29,7 @@ var (
 	bpjsRegex = regexp.MustCompile(`^[0-9]{13}$`)
 )
 
-// ValidateNIK checks that nik consists of exactly 16 numeric digits.
+// ValidateNIK memastikan NIK terdiri dari tepat 16 digit angka.
 func ValidateNIK(nik string) error {
 	if !nikRegex.MatchString(nik) {
 		return ErrInvalidNIK
@@ -37,7 +37,7 @@ func ValidateNIK(nik string) error {
 	return nil
 }
 
-// ValidateBPJS checks that noBPJS consists of exactly 13 numeric digits.
+// ValidateBPJS memastikan nomor BPJS terdiri dari tepat 13 digit angka.
 func ValidateBPJS(noBPJS string) error {
 	if !bpjsRegex.MatchString(noBPJS) {
 		return ErrInvalidBPJS
@@ -45,7 +45,7 @@ func ValidateBPJS(noBPJS string) error {
 	return nil
 }
 
-// ValidateGender checks that gender is strictly "L" or "P".
+// ValidateGender memastikan gender bernilai "L" atau "P".
 func ValidateGender(gender string) error {
 	if gender != "L" && gender != "P" {
 		return ErrInvalidGender
@@ -53,7 +53,7 @@ func ValidateGender(gender string) error {
 	return nil
 }
 
-// ValidateFullName checks that fullName contains non-whitespace characters.
+// ValidateFullName memastikan nama lengkap tidak kosong atau hanya spasi.
 func ValidateFullName(fullName string) error {
 	if strings.TrimSpace(fullName) == "" {
 		return ErrEmptyFullName
@@ -61,7 +61,7 @@ func ValidateFullName(fullName string) error {
 	return nil
 }
 
-// ValidateBirthDate parses a YYYY-MM-DD date string and ensures it is not in the future.
+// ValidateBirthDate membaca tanggal YYYY-MM-DD dan menolak tanggal di masa depan.
 func ValidateBirthDate(birthDateStr string) (time.Time, error) {
 	parsed, err := time.Parse("2006-01-02", strings.TrimSpace(birthDateStr))
 	if err != nil {

@@ -179,10 +179,23 @@ func (r *GormPatientRepository) List(ctx context.Context, tenantID uuid.UUID, pa
 }
 
 // Update memperbarui data pasien dalam ruang lingkup tenant_id pasien tersebut.
+// Sengaja tidak memakai Save karena Save melakukan INSERT ketika tidak ada baris yang cocok.
 func (r *GormPatientRepository) Update(ctx context.Context, patient *Patient) error {
-	return r.db.WithContext(ctx).
+	result := r.db.WithContext(ctx).
+		Model(&Patient{}).
 		Where("tenant_id = ? AND id = ?", patient.TenantID, patient.ID).
-		Save(patient).Error
+		Select("NIK", "NoBPJS", "Gender", "FullName", "BirthDate", "Phone", "Address", "UpdatedAt").
+		Updates(patient)
+	if result.Error != nil {
+		if mapped := mapPatientUniqueError(result.Error); mapped != nil {
+			return mapped
+		}
+		return result.Error
+	}
+	if result.RowsAffected == 0 {
+		return ErrPatientNotFound
+	}
+	return nil
 }
 
 // GormClinicRepository adalah implementasi GORM PostgreSQL untuk ClinicRepository.

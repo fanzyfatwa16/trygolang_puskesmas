@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/google/uuid"
@@ -39,10 +40,13 @@ func (m *mockTenantRepo) FindByIDOrCode(_ context.Context, identifier string) (*
 }
 
 type mockPatientRepo struct {
+	mu    sync.RWMutex
 	items []Patient
 }
 
 func (m *mockPatientRepo) Create(_ context.Context, p *Patient) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
 	for _, existing := range m.items {
 		if existing.TenantID == p.TenantID && existing.NIK == p.NIK {
 			return ErrDuplicateNIK
@@ -56,6 +60,8 @@ func (m *mockPatientRepo) Create(_ context.Context, p *Patient) error {
 }
 
 func (m *mockPatientRepo) FindByID(_ context.Context, tenantID, id uuid.UUID) (*Patient, error) {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
 	for i := range m.items {
 		if m.items[i].TenantID == tenantID && m.items[i].ID == id {
 			p := m.items[i]
@@ -66,6 +72,8 @@ func (m *mockPatientRepo) FindByID(_ context.Context, tenantID, id uuid.UUID) (*
 }
 
 func (m *mockPatientRepo) FindByNIK(_ context.Context, tenantID uuid.UUID, nik string) (*Patient, error) {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
 	for i := range m.items {
 		if m.items[i].TenantID == tenantID && m.items[i].NIK == nik {
 			p := m.items[i]
@@ -76,6 +84,8 @@ func (m *mockPatientRepo) FindByNIK(_ context.Context, tenantID uuid.UUID, nik s
 }
 
 func (m *mockPatientRepo) FindByBPJS(_ context.Context, tenantID uuid.UUID, noBPJS string) (*Patient, error) {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
 	for i := range m.items {
 		if m.items[i].TenantID == tenantID && m.items[i].NoBPJS == noBPJS {
 			p := m.items[i]
@@ -86,6 +96,8 @@ func (m *mockPatientRepo) FindByBPJS(_ context.Context, tenantID uuid.UUID, noBP
 }
 
 func (m *mockPatientRepo) List(_ context.Context, tenantID uuid.UUID, page, limit int, keyword string) ([]Patient, int64, error) {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
 	var filtered []Patient
 	kw := strings.ToLower(strings.TrimSpace(keyword))
 	for _, p := range m.items {
@@ -110,6 +122,19 @@ func (m *mockPatientRepo) List(_ context.Context, tenantID uuid.UUID, page, limi
 }
 
 func (m *mockPatientRepo) Update(_ context.Context, p *Patient) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for _, other := range m.items {
+		if other.TenantID != p.TenantID || other.ID == p.ID {
+			continue
+		}
+		if other.NIK == p.NIK {
+			return ErrDuplicateNIK
+		}
+		if other.NoBPJS == p.NoBPJS {
+			return ErrDuplicateBPJS
+		}
+	}
 	for i := range m.items {
 		if m.items[i].TenantID == p.TenantID && m.items[i].ID == p.ID {
 			m.items[i] = *p
@@ -120,10 +145,13 @@ func (m *mockPatientRepo) Update(_ context.Context, p *Patient) error {
 }
 
 type mockClinicRepo struct {
+	mu    sync.RWMutex
 	items []Clinic
 }
 
 func (m *mockClinicRepo) Create(_ context.Context, c *Clinic) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
 	for _, existing := range m.items {
 		if existing.TenantID == c.TenantID && existing.Code == c.Code {
 			return ErrDuplicateClinicCode
@@ -134,6 +162,8 @@ func (m *mockClinicRepo) Create(_ context.Context, c *Clinic) error {
 }
 
 func (m *mockClinicRepo) FindByID(_ context.Context, tenantID, id uuid.UUID) (*Clinic, error) {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
 	for i := range m.items {
 		if m.items[i].TenantID == tenantID && m.items[i].ID == id {
 			c := m.items[i]
@@ -144,6 +174,8 @@ func (m *mockClinicRepo) FindByID(_ context.Context, tenantID, id uuid.UUID) (*C
 }
 
 func (m *mockClinicRepo) FindByCode(_ context.Context, tenantID uuid.UUID, code string) (*Clinic, error) {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
 	for i := range m.items {
 		if m.items[i].TenantID == tenantID && m.items[i].Code == code {
 			c := m.items[i]
@@ -154,6 +186,8 @@ func (m *mockClinicRepo) FindByCode(_ context.Context, tenantID uuid.UUID, code 
 }
 
 func (m *mockClinicRepo) List(_ context.Context, tenantID uuid.UUID, page, limit int) ([]Clinic, int64, error) {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
 	var filtered []Clinic
 	for _, c := range m.items {
 		if c.TenantID == tenantID {
@@ -173,10 +207,13 @@ func (m *mockClinicRepo) List(_ context.Context, tenantID uuid.UUID, page, limit
 }
 
 type mockDoctorRepo struct {
+	mu    sync.RWMutex
 	items []Doctor
 }
 
 func (m *mockDoctorRepo) Create(_ context.Context, d *Doctor) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
 	for _, existing := range m.items {
 		if existing.TenantID == d.TenantID && existing.SIPNumber == d.SIPNumber {
 			return ErrDuplicateSIP
@@ -187,6 +224,8 @@ func (m *mockDoctorRepo) Create(_ context.Context, d *Doctor) error {
 }
 
 func (m *mockDoctorRepo) FindBySIP(_ context.Context, tenantID uuid.UUID, sip string) (*Doctor, error) {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
 	for i := range m.items {
 		if m.items[i].TenantID == tenantID && m.items[i].SIPNumber == sip {
 			d := m.items[i]
@@ -197,6 +236,8 @@ func (m *mockDoctorRepo) FindBySIP(_ context.Context, tenantID uuid.UUID, sip st
 }
 
 func (m *mockDoctorRepo) List(_ context.Context, tenantID uuid.UUID, page, limit int) ([]Doctor, int64, error) {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
 	var filtered []Doctor
 	for _, d := range m.items {
 		if d.TenantID == tenantID {
@@ -269,8 +310,8 @@ func TestServicePatientRegistrationAndSearchBPJS(t *testing.T) {
 		t.Fatalf("SearchPatientByBPJS unexpected error: %v", err)
 	}
 	dto := ToPatientResponse(found)
-	if dto.NoBPJSMasked != "0001******890" {
-		t.Fatalf("NoBPJSMasked = %q, want %q", dto.NoBPJSMasked, "0001******890")
+	if dto.NoBPJSMasked != "0001*****7890" {
+		t.Fatalf("NoBPJSMasked = %q, want %q", dto.NoBPJSMasked, "0001*****7890")
 	}
 
 	// Tenant tidak dikenal harus ditolak.

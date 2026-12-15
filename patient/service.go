@@ -6,17 +6,17 @@ import (
 	"strings"
 )
 
-// Service encapsulates business logic for patient registration and lookup.
+// Service berisi logika bisnis registrasi dan pencarian pasien.
 type Service struct {
 	repo PatientRepository
 }
 
-// NewService constructs a Service backed by the given PatientRepository.
+// NewService membuat Service dengan PatientRepository yang diberikan.
 func NewService(repo PatientRepository) *Service {
 	return &Service{repo: repo}
 }
 
-// Register validates patient input, checks for duplicate NIK, and persists a new Patient.
+// Register memvalidasi input, memeriksa duplikasi NIK, lalu menyimpan pasien baru.
 func (s *Service) Register(input RegisterInput) (*Patient, error) {
 	nik := strings.TrimSpace(input.NIK)
 	fullName := strings.TrimSpace(input.FullName)
@@ -64,7 +64,7 @@ func (s *Service) Register(input RegisterInput) (*Patient, error) {
 	return p, nil
 }
 
-// FindByNIK validates the NIK format and retrieves the matching patient.
+// FindByNIK memvalidasi format NIK lalu mengambil pasien yang cocok.
 func (s *Service) FindByNIK(nik string) (*Patient, error) {
 	cleaned := strings.TrimSpace(nik)
 	if err := ValidateNIK(cleaned); err != nil {
@@ -78,7 +78,7 @@ func (s *Service) FindByNIK(nik string) (*Patient, error) {
 	return p, nil
 }
 
-// UpdateName updates the full name of an existing patient identified by NIK.
+// UpdateName mengubah nama lengkap pasien berdasarkan NIK.
 func (s *Service) UpdateName(nik, newName string) (*Patient, error) {
 	if err := ValidateFullName(newName); err != nil {
 		return nil, fmt.Errorf("gagal validasi nama baru: %w", err)
@@ -96,7 +96,7 @@ func (s *Service) UpdateName(nik, newName string) (*Patient, error) {
 	return p, nil
 }
 
-// ListAll returns all registered patients.
+// ListAll mengembalikan semua pasien terdaftar.
 func (s *Service) ListAll() ([]*Patient, error) {
 	return s.repo.FindAll()
 }

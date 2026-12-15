@@ -15,19 +15,19 @@ import (
 )
 
 const (
-	// ContextCorrelationID is the Gin context key storing the request correlation ID.
+	// ContextCorrelationID adalah key context Gin untuk correlation ID request.
 	ContextCorrelationID = "correlation_id"
-	// ContextTenantID is the Gin context key storing the active tenant ID.
+	// ContextTenantID adalah key context Gin untuk ID tenant aktif.
 	ContextTenantID = "tenant_id"
-	// HeaderCorrelationID is the HTTP header used to propagate correlation IDs.
+	// HeaderCorrelationID adalah header HTTP untuk meneruskan correlation ID.
 	HeaderCorrelationID = "X-Correlation-ID"
-	// ContextUserID is the Gin context key storing the authenticated user ID.
+	// ContextUserID adalah key context Gin untuk ID pengguna yang sudah login.
 	ContextUserID = "user_id"
-	// ContextRole is the Gin context key storing the authenticated user's role.
+	// ContextRole adalah key context Gin untuk role pengguna yang sudah login.
 	ContextRole = "role"
 )
 
-// CorrelationID ensures every request has an X-Correlation-ID header and context value.
+// CorrelationID memastikan setiap request memiliki X-Correlation-ID di header dan context.
 func CorrelationID() gin.HandlerFunc {
 	return func(c *gin.Context) {
 		id := strings.TrimSpace(c.GetHeader(HeaderCorrelationID))
@@ -40,8 +40,8 @@ func CorrelationID() gin.HandlerFunc {
 	}
 }
 
-// RequireAuth rejects requests without a valid Bearer token and takes the tenant,
-// user, and role only from the verified token, never from client-supplied headers.
+// RequireAuth menolak request tanpa Bearer token yang valid. Tenant, pengguna, dan role
+// hanya diambil dari token terverifikasi, bukan dari header kiriman client.
 func RequireAuth(tokens *token.Manager) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		scheme, raw, _ := strings.Cut(c.GetHeader("Authorization"), " ")
@@ -59,7 +59,7 @@ func RequireAuth(tokens *token.Manager) gin.HandlerFunc {
 	}
 }
 
-// RequestLogger logs HTTP requests without query strings to avoid leaking sensitive URL data.
+// RequestLogger mencatat request HTTP tanpa query string agar data sensitif di URL tidak bocor.
 func RequestLogger() gin.HandlerFunc {
 	return func(c *gin.Context) {
 		start := time.Now()
@@ -81,7 +81,7 @@ func RequestLogger() gin.HandlerFunc {
 	}
 }
 
-// GetTenantID extracts the resolved tenant ID from Gin context.
+// GetTenantID mengambil ID tenant dari context Gin.
 func GetTenantID(c *gin.Context) string {
 	if v, ok := c.Get(ContextTenantID); ok {
 		if s, ok := v.(string); ok {
@@ -91,7 +91,7 @@ func GetTenantID(c *gin.Context) string {
 	return ""
 }
 
-// GetCorrelationID extracts the correlation ID from Gin context.
+// GetCorrelationID mengambil correlation ID dari context Gin.
 func GetCorrelationID(c *gin.Context) string {
 	if v, ok := c.Get(ContextCorrelationID); ok {
 		if s, ok := v.(string); ok {

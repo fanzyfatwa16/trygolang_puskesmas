@@ -5,7 +5,7 @@ import (
 	"time"
 )
 
-// Patient represents a registered Puskesmas patient entity.
+// Patient merepresentasikan pasien Puskesmas yang terdaftar.
 type Patient struct {
 	ID        uint      `json:"id"`
 	NIK       string    `json:"nik"`
@@ -16,7 +16,7 @@ type Patient struct {
 	Gender    string    `json:"gender"`
 }
 
-// RegisterInput holds raw input fields for patient registration.
+// RegisterInput menampung input mentah registrasi pasien.
 type RegisterInput struct {
 	NIK       string
 	FullName  string
@@ -26,8 +26,8 @@ type RegisterInput struct {
 	Gender    string
 }
 
-// UpdatePatientName updates a patient's full name directly via pointer.
-// Safely returns without action when p is nil or newName is blank.
+// UpdatePatientName mengubah nama lengkap pasien langsung melalui pointer.
+// Tidak melakukan apa pun jika p nil atau newName kosong.
 func UpdatePatientName(p *Patient, newName string) {
 	if p == nil {
 		return

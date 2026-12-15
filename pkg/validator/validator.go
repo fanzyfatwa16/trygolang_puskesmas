@@ -12,23 +12,23 @@ import (
 	"github.com/google/uuid"
 )
 
-// MaxPageLimit caps the maximum number of items returned per page (OWASP API4:2023).
+// MaxPageLimit membatasi jumlah data per halaman (OWASP API4:2023).
 const MaxPageLimit = 100
 
 var (
-	// ErrInvalidNIK indicates the NIK does not consist of exactly 16 digits.
+	// ErrInvalidNIK menandakan NIK tidak terdiri dari tepat 16 digit.
 	ErrInvalidNIK = errors.New("NIK harus terdiri dari tepat 16 digit angka")
-	// ErrInvalidBPJS indicates the BPJS number does not consist of exactly 13 digits.
+	// ErrInvalidBPJS menandakan nomor BPJS tidak terdiri dari tepat 13 digit.
 	ErrInvalidBPJS = errors.New("nomor BPJS harus terdiri dari tepat 13 digit angka")
-	// ErrInvalidGender indicates the gender is neither "L" nor "P".
+	// ErrInvalidGender menandakan gender bukan "L" atau "P".
 	ErrInvalidGender = errors.New("gender harus bernilai 'L' atau 'P'")
-	// ErrEmptyFullName indicates the patient's full name is empty.
+	// ErrEmptyFullName menandakan nama lengkap kosong.
 	ErrEmptyFullName = errors.New("nama lengkap wajib diisi")
-	// ErrInvalidBirthDate indicates the birth date is malformed or in the future.
+	// ErrInvalidBirthDate menandakan tanggal lahir salah format atau di masa depan.
 	ErrInvalidBirthDate = errors.New("tanggal lahir harus berformat YYYY-MM-DD dan valid")
-	// ErrInvalidUUID indicates a path/reference identifier is not a valid UUID.
+	// ErrInvalidUUID menandakan ID di path atau referensi bukan UUID yang valid.
 	ErrInvalidUUID = errors.New("format UUID tidak valid")
-	// ErrTooLong indicates a text field exceeds its maximum length.
+	// ErrTooLong menandakan teks melebihi panjang maksimum.
 	ErrTooLong = errors.New("input terlalu panjang")
 )
 
@@ -37,7 +37,7 @@ var (
 	bpjsRegex = regexp.MustCompile(`^[0-9]{13}$`)
 )
 
-// ValidateNIK checks that nik consists of exactly 16 numeric digits.
+// ValidateNIK memastikan NIK terdiri dari tepat 16 digit angka.
 func ValidateNIK(nik string) error {
 	if !nikRegex.MatchString(nik) {
 		return ErrInvalidNIK
@@ -45,7 +45,7 @@ func ValidateNIK(nik string) error {
 	return nil
 }
 
-// ValidateBPJSNumber checks that noBPJS consists of exactly 13 numeric digits.
+// ValidateBPJSNumber memastikan nomor BPJS terdiri dari tepat 13 digit angka.
 func ValidateBPJSNumber(noBPJS string) error {
 	if !bpjsRegex.MatchString(noBPJS) {
 		return ErrInvalidBPJS
@@ -53,7 +53,7 @@ func ValidateBPJSNumber(noBPJS string) error {
 	return nil
 }
 
-// ValidateGender checks that gender is strictly "L" or "P".
+// ValidateGender memastikan gender bernilai "L" atau "P".
 func ValidateGender(gender string) error {
 	if gender != "L" && gender != "P" {
 		return ErrInvalidGender
@@ -61,7 +61,7 @@ func ValidateGender(gender string) error {
 	return nil
 }
 
-// ValidateFullName checks that fullName contains non-whitespace characters.
+// ValidateFullName memastikan nama lengkap tidak kosong atau hanya spasi.
 func ValidateFullName(fullName string) error {
 	if strings.TrimSpace(fullName) == "" {
 		return ErrEmptyFullName
@@ -69,7 +69,7 @@ func ValidateFullName(fullName string) error {
 	return nil
 }
 
-// ValidateMaxLength checks that value has at most max characters, matching VARCHAR(n) semantics.
+// ValidateMaxLength membatasi jumlah karakter (bukan byte), sama seperti VARCHAR(n).
 func ValidateMaxLength(field, value string, max int) error {
 	if utf8.RuneCountInString(value) > max {
 		return fmt.Errorf("%w: %s maksimal %d karakter", ErrTooLong, field, max)
@@ -77,7 +77,7 @@ func ValidateMaxLength(field, value string, max int) error {
 	return nil
 }
 
-// ValidateBirthDate parses a YYYY-MM-DD date string and rejects future dates.
+// ValidateBirthDate membaca tanggal YYYY-MM-DD dan menolak tanggal di masa depan.
 func ValidateBirthDate(birthDateStr string) (time.Time, error) {
 	parsed, err := time.Parse("2006-01-02", strings.TrimSpace(birthDateStr))
 	if err != nil {
@@ -89,7 +89,7 @@ func ValidateBirthDate(birthDateStr string) (time.Time, error) {
 	return parsed, nil
 }
 
-// ParsePagination validates and parses page (>= 1) and limit (1..MaxPageLimit) query parameters.
+// ParsePagination memvalidasi parameter page (>= 1) dan limit (1..MaxPageLimit).
 func ParsePagination(pageStr, limitStr string) (int, int, error) {
 	page := 1
 	limit := 10
@@ -113,16 +113,26 @@ func ParsePagination(pageStr, limitStr string) (int, int, error) {
 	return page, limit, nil
 }
 
-// MaskBPJS masks middle digits of a BPJS number for safe display in API responses.
-func MaskBPJS(noBPJS string) string {
-	trimmed := strings.TrimSpace(noBPJS)
-	if len(trimmed) < 7 {
-		return strings.Repeat("*", len(trimmed))
-	}
-	return trimmed[:4] + strings.Repeat("*", len(trimmed)-7) + trimmed[len(trimmed)-3:]
+// MaskNIK menyamarkan bagian tengah NIK, misalnya 3201********0001.
+func MaskNIK(nik string) string {
+	return maskMiddle(nik)
 }
 
-// ValidateUUID parses and validates a UUID string (OWASP API1:2023 BOLA).
+// MaskBPJS menyamarkan bagian tengah nomor BPJS, misalnya 0001*****7890.
+func MaskBPJS(noBPJS string) string {
+	return maskMiddle(noBPJS)
+}
+
+// maskMiddle hanya menyisakan 4 karakter pertama dan terakhir; nilai pendek disamarkan seluruhnya.
+func maskMiddle(value string) string {
+	trimmed := strings.TrimSpace(value)
+	if len(trimmed) <= 8 {
+		return strings.Repeat("*", len(trimmed))
+	}
+	return trimmed[:4] + strings.Repeat("*", len(trimmed)-8) + trimmed[len(trimmed)-4:]
+}
+
+// ValidateUUID membaca dan memvalidasi UUID (OWASP API1:2023 BOLA).
 func ValidateUUID(raw string) (uuid.UUID, error) {
 	parsed, err := uuid.Parse(strings.TrimSpace(raw))
 	if err != nil {

@@ -35,8 +35,8 @@ type User struct {
 // Clinic merepresentasikan tabel master poli di Puskesmas per tenant.
 type Clinic struct {
 	ID          uuid.UUID `gorm:"type:uuid;default:gen_random_uuid();primaryKey"`
-	TenantID    uuid.UUID `gorm:"type:uuid;index;not null"`
-	Code        string    `gorm:"type:varchar(20);not null"`
+	TenantID    uuid.UUID `gorm:"type:uuid;index;not null;uniqueIndex:uq_clinics_tenant_code,priority:1"`
+	Code        string    `gorm:"type:varchar(20);not null;uniqueIndex:uq_clinics_tenant_code,priority:2"`
 	Name        string    `gorm:"type:varchar(100);not null"`
 	Description string    `gorm:"type:text"`
 	IsActive    bool      `gorm:"not null;default:true"`
@@ -48,10 +48,10 @@ type Clinic struct {
 // Doctor merepresentasikan tabel master dokter yang terhubung ke satu poli per tenant.
 type Doctor struct {
 	ID             uuid.UUID `gorm:"column:id;type:uuid;default:gen_random_uuid();primaryKey"`
-	TenantID       uuid.UUID `gorm:"column:tenant_id;type:uuid;index;not null"`
+	TenantID       uuid.UUID `gorm:"column:tenant_id;type:uuid;index;not null;uniqueIndex:uq_doctors_tenant_sip,priority:1"`
 	ClinicID       uuid.UUID `gorm:"column:clinic_id;type:uuid;index;not null"`
 	Clinic         *Clinic   `gorm:"foreignKey:ClinicID"`
-	SIPNumber      string    `gorm:"column:sip_number;type:varchar(50);not null"`
+	SIPNumber      string    `gorm:"column:sip_number;type:varchar(50);not null;uniqueIndex:uq_doctors_tenant_sip,priority:2"`
 	FullName       string    `gorm:"column:full_name;type:varchar(150);not null"`
 	Specialization string    `gorm:"column:specialization;type:varchar(100);not null"`
 	IsActive       bool      `gorm:"column:is_active;not null;default:true"`
@@ -62,9 +62,9 @@ type Doctor struct {
 // Patient merepresentasikan tabel master pasien multi-tenant dengan soft delete.
 type Patient struct {
 	ID        uuid.UUID      `gorm:"column:id;type:uuid;default:gen_random_uuid();primaryKey"`
-	TenantID  uuid.UUID      `gorm:"column:tenant_id;type:uuid;index;not null"`
-	NIK       string         `gorm:"column:nik;type:char(16);not null"`
-	NoBPJS    string         `gorm:"column:no_bpjs;type:varchar(13);not null"`
+	TenantID  uuid.UUID      `gorm:"column:tenant_id;type:uuid;index;not null;uniqueIndex:uq_patients_tenant_nik,priority:1;uniqueIndex:uq_patients_tenant_bpjs,priority:1"`
+	NIK       string         `gorm:"column:nik;type:char(16);not null;uniqueIndex:uq_patients_tenant_nik,priority:2"`
+	NoBPJS    string         `gorm:"column:no_bpjs;type:varchar(13);not null;uniqueIndex:uq_patients_tenant_bpjs,priority:2"`
 	Gender    string         `gorm:"column:gender;type:varchar(1);not null"`
 	FullName  string         `gorm:"column:full_name;type:varchar(150);index;not null"`
 	BirthDate time.Time      `gorm:"column:birth_date;type:date;not null"`
@@ -77,30 +77,42 @@ type Patient struct {
 
 // CreatePatientRequest membatasi field input pasien dari client (mitigasi API3:2023 BOPLA).
 type CreatePatientRequest struct {
-	NIK       string `json:"nik"`
-	FullName  string `json:"full_name"`
-	BirthDate string `json:"birth_date"`
-	Gender    string `json:"gender"`
-	NoBPJS    string `json:"no_bpjs"`
-	Phone     string `json:"phone"`
-	Address   string `json:"address"`
+	NIK       string `json:"nik" binding:"required"`
+	FullName  string `json:"full_name" binding:"required,min=3,max=150"`
+	BirthDate string `json:"birth_date" binding:"required"` // Format YYYY-MM-DD
+	Gender    string `json:"gender" binding:"required,oneof=L P"`
+	NoBPJS    string `json:"no_bpjs" binding:"required"`
+	Phone     string `json:"phone" binding:"omitempty,max=20"`
+	Address   string `json:"address" binding:"omitempty,max=500"`
+}
+
+// UpdatePatientRequest adalah DTO perubahan data pasien. NIK dan NoBPJS opsional: response
+// hanya berisi versi tersamarkan, sehingga client cukup mengirimnya jika memang berubah.
+type UpdatePatientRequest struct {
+	NIK       string `json:"nik,omitempty"`
+	NoBPJS    string `json:"no_bpjs,omitempty"`
+	FullName  string `json:"full_name" binding:"required,min=3,max=150"`
+	BirthDate string `json:"birth_date" binding:"required"` // Format YYYY-MM-DD
+	Gender    string `json:"gender" binding:"required,oneof=L P"`
+	Phone     string `json:"phone" binding:"omitempty,max=20"`
+	Address   string `json:"address" binding:"omitempty,max=500"`
 }
 
 // SearchPatientRequest adalah DTO pencarian pasien berdasarkan NIK melalui JSON body.
 type SearchPatientRequest struct {
-	NIK string `json:"nik"`
+	NIK string `json:"nik" binding:"required"`
 }
 
 // SearchBPJSRequest adalah DTO pencarian pasien berdasarkan No BPJS melalui JSON body.
 type SearchBPJSRequest struct {
-	NoBPJS string `json:"no_bpjs"`
+	NoBPJS string `json:"no_bpjs" binding:"required"`
 }
 
 // ValidateBPJSRequest adalah DTO validasi gabungan NIK, No BPJS, dan Gender.
 type ValidateBPJSRequest struct {
-	NIK    string `json:"nik"`
-	NoBPJS string `json:"no_bpjs"`
-	Gender string `json:"gender"`
+	NIK    string `json:"nik" binding:"required"`
+	NoBPJS string `json:"no_bpjs" binding:"required"`
+	Gender string `json:"gender" binding:"required,oneof=L P"`
 }
 
 // ValidateBPJSResponse adalah DTO output validasi BPJS dengan nomor tersamarkan.
@@ -114,7 +126,7 @@ type ValidateBPJSResponse struct {
 type PatientResponse struct {
 	ID           string `json:"id"`
 	TenantID     string `json:"tenant_id"`
-	NIK          string `json:"nik"`
+	NIKMasked    string `json:"nik_masked"`
 	NoBPJSMasked string `json:"no_bpjs_masked"`
 	Gender       string `json:"gender"`
 	FullName     string `json:"full_name"`
@@ -126,8 +138,8 @@ type PatientResponse struct {
 
 // CreateClinicRequest membatasi field input master poli dari client.
 type CreateClinicRequest struct {
-	Code        string `json:"code"`
-	Name        string `json:"name"`
+	Code        string `json:"code" binding:"required,max=20"`
+	Name        string `json:"name" binding:"required,max=100"`
 	Description string `json:"description"`
 }
 
@@ -144,10 +156,10 @@ type ClinicResponse struct {
 
 // CreateDoctorRequest membatasi field input master dokter dari client.
 type CreateDoctorRequest struct {
-	ClinicID       string `json:"clinic_id"`
-	SIPNumber      string `json:"sip_number"`
-	FullName       string `json:"full_name"`
-	Specialization string `json:"specialization"`
+	ClinicID       string `json:"clinic_id" binding:"required"`
+	SIPNumber      string `json:"sip_number" binding:"required,max=50"`
+	FullName       string `json:"full_name" binding:"required,max=150"`
+	Specialization string `json:"specialization" binding:"required,max=100"`
 }
 
 // DoctorResponse adalah DTO output master dokter beserta ringkasan poli.
@@ -172,7 +184,7 @@ func ToPatientResponse(p *Patient) PatientResponse {
 	return PatientResponse{
 		ID:           p.ID.String(),
 		TenantID:     p.TenantID.String(),
-		NIK:          p.NIK,
+		NIKMasked:    validator.MaskNIK(p.NIK),
 		NoBPJSMasked: validator.MaskBPJS(p.NoBPJS),
 		Gender:       p.Gender,
 		FullName:     p.FullName,

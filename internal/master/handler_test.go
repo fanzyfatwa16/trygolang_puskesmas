@@ -59,7 +59,7 @@ func TestValidateBPJSEndpoint(t *testing.T) {
 			name:       "valid BPJS returns 200 with masked BPJS",
 			payload:    `{"nik":"3201010101900001","no_bpjs":"0001234567890","gender":"L"}`,
 			wantStatus: http.StatusOK,
-			wantMasked: "0001******890",
+			wantMasked: "0001*****7890",
 		},
 		{
 			name:       "invalid NIK returns 400",
@@ -137,8 +137,8 @@ func TestPatientLifecycleUUIDAndNegativeMatrix(t *testing.T) {
 	if regResp.Data.ID == "" || regResp.Data.ID == massAssignmentID {
 		t.Fatalf("server must generate UUID and ignore client-supplied id; got %q", regResp.Data.ID)
 	}
-	if regResp.Data.NoBPJSMasked != "0001******890" {
-		t.Fatalf("NoBPJSMasked = %q, want 0001******890", regResp.Data.NoBPJSMasked)
+	if regResp.Data.NoBPJSMasked != "0001*****7890" {
+		t.Fatalf("NoBPJSMasked = %q, want 0001*****7890", regResp.Data.NoBPJSMasked)
 	}
 
 	// 2. Duplicate NIK -> 409 Conflict.

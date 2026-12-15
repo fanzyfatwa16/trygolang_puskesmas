@@ -12,6 +12,13 @@
         "APP_ENV": "development",
         "PORT": "8080"
       }
+    },
+    {
+      "name": "Debug Golang Fundamental Demo",
+      "type": "go",
+      "request": "launch",
+      "mode": "debug",
+      "program": "${workspaceFolder}/cmd/demo"
     }
   ]
 }

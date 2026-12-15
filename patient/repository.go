@@ -5,14 +5,14 @@ import (
 	"sync"
 )
 
-// PatientRepository defines persistence operations for Patient entities.
+// PatientRepository mendefinisikan kontrak penyimpanan data pasien.
 type PatientRepository interface {
 	FindByNIK(nik string) (*Patient, error)
 	Save(p *Patient) error
 	FindAll() ([]*Patient, error)
 }
 
-// InMemoryRepository is a thread-safe in-memory implementation of PatientRepository.
+// InMemoryRepository adalah implementasi PatientRepository di memori yang dilindungi mutex.
 type InMemoryRepository struct {
 	mu       sync.RWMutex
 	patients map[string]*Patient
@@ -20,7 +20,7 @@ type InMemoryRepository struct {
 	nextID   uint
 }
 
-// NewInMemoryRepository constructs an empty InMemoryRepository.
+// NewInMemoryRepository membuat InMemoryRepository kosong.
 func NewInMemoryRepository() *InMemoryRepository {
 	return &InMemoryRepository{
 		patients: make(map[string]*Patient),
@@ -28,7 +28,7 @@ func NewInMemoryRepository() *InMemoryRepository {
 	}
 }
 
-// FindByNIK retrieves a patient pointer by NIK or returns ErrPatientNotFound.
+// FindByNIK mengambil pasien berdasarkan NIK atau mengembalikan ErrPatientNotFound.
 func (r *InMemoryRepository) FindByNIK(nik string) (*Patient, error) {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
@@ -40,7 +40,7 @@ func (r *InMemoryRepository) FindByNIK(nik string) (*Patient, error) {
 	return p, nil
 }
 
-// Save stores a new or existing patient in memory and assigns an ID if unset.
+// Save menyimpan pasien baru atau lama dan memberi ID jika belum ada.
 func (r *InMemoryRepository) Save(p *Patient) error {
 	if p == nil {
 		return errors.New("data pasien tidak boleh nil")
@@ -60,7 +60,7 @@ func (r *InMemoryRepository) Save(p *Patient) error {
 	return nil
 }
 
-// FindAll returns all registered patients in registration order.
+// FindAll mengembalikan semua pasien sesuai urutan registrasi.
 func (r *InMemoryRepository) FindAll() ([]*Patient, error) {
 	r.mu.RLock()
 	defer r.mu.RUnlock()

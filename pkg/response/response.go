@@ -6,7 +6,7 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
-// APIResponse defines the standard JSON envelope for all API endpoints.
+// APIResponse adalah format JSON standar untuk semua endpoint API.
 type APIResponse struct {
 	Success bool        `json:"success"`
 	Message string      `json:"message"`
@@ -15,7 +15,7 @@ type APIResponse struct {
 	Errors  interface{} `json:"errors,omitempty"`
 }
 
-// PaginationMeta describes pagination metadata for list responses.
+// PaginationMeta berisi metadata pagination untuk response daftar.
 type PaginationMeta struct {
 	Page       int `json:"page"`
 	Limit      int `json:"limit"`
@@ -23,7 +23,7 @@ type PaginationMeta struct {
 	TotalPages int `json:"total_pages"`
 }
 
-// OK writes a 200 OK standard JSON response.
+// OK menulis response JSON standar 200 OK.
 func OK(c *gin.Context, message string, data interface{}) {
 	c.JSON(http.StatusOK, APIResponse{
 		Success: true,
@@ -32,7 +32,7 @@ func OK(c *gin.Context, message string, data interface{}) {
 	})
 }
 
-// Created writes a 201 Created standard JSON response.
+// Created menulis response JSON standar 201 Created.
 func Created(c *gin.Context, message string, data interface{}) {
 	c.JSON(http.StatusCreated, APIResponse{
 		Success: true,
@@ -41,7 +41,7 @@ func Created(c *gin.Context, message string, data interface{}) {
 	})
 }
 
-// Paginated writes a 200 OK response containing data and pagination metadata.
+// Paginated menulis response 200 OK berisi data dan metadata pagination.
 func Paginated(c *gin.Context, message string, data interface{}, meta PaginationMeta) {
 	c.JSON(http.StatusOK, APIResponse{
 		Success: true,
@@ -51,7 +51,7 @@ func Paginated(c *gin.Context, message string, data interface{}, meta Pagination
 	})
 }
 
-// Error writes an error JSON response with the given HTTP status code.
+// Error menulis response JSON error dengan status HTTP yang diberikan.
 func Error(c *gin.Context, statusCode int, message string, errs interface{}) {
 	c.JSON(statusCode, APIResponse{
 		Success: false,

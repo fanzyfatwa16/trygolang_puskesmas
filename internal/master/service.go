@@ -214,6 +214,67 @@ func (s *Service) GetPatientByID(ctx context.Context, rawTenant, idStr string) (
 	return p, nil
 }
 
+// UpdatePatient memvalidasi dan memperbarui data pasien pada tenant aktif.
+// NIK dan nomor BPJS hanya diubah jika dikirim.
+func (s *Service) UpdatePatient(ctx context.Context, rawTenant, idStr string, req UpdatePatientRequest) (*Patient, error) {
+	nik := strings.TrimSpace(req.NIK)
+	noBPJS := strings.TrimSpace(req.NoBPJS)
+	fullName := strings.TrimSpace(req.FullName)
+	gender := strings.TrimSpace(req.Gender)
+	phone := strings.TrimSpace(req.Phone)
+
+	if nik != "" {
+		if err := validator.ValidateNIK(nik); err != nil {
+			return nil, fmt.Errorf("gagal validasi pasien: %w", err)
+		}
+	}
+	if noBPJS != "" {
+		if err := validator.ValidateBPJSNumber(noBPJS); err != nil {
+			return nil, fmt.Errorf("gagal validasi pasien: %w", err)
+		}
+	}
+	if err := validator.ValidateFullName(fullName); err != nil {
+		return nil, fmt.Errorf("gagal validasi pasien: %w", err)
+	}
+	if err := validator.ValidateMaxLength("full_name", fullName, maxPersonNameLength); err != nil {
+		return nil, fmt.Errorf("gagal validasi pasien: %w", err)
+	}
+	if err := validator.ValidateMaxLength("phone", phone, maxPhoneLength); err != nil {
+		return nil, fmt.Errorf("gagal validasi pasien: %w", err)
+	}
+	birthDate, err := validator.ValidateBirthDate(req.BirthDate)
+	if err != nil {
+		return nil, fmt.Errorf("gagal validasi pasien: %w", err)
+	}
+	if err := validator.ValidateGender(gender); err != nil {
+		return nil, fmt.Errorf("gagal validasi pasien: %w", err)
+	}
+
+	patient, err := s.GetPatientByID(ctx, rawTenant, idStr)
+	if err != nil {
+		return nil, err
+	}
+
+	if nik != "" {
+		patient.NIK = nik
+	}
+	if noBPJS != "" {
+		patient.NoBPJS = noBPJS
+	}
+	patient.FullName = fullName
+	patient.BirthDate = birthDate
+	patient.Gender = gender
+	patient.Phone = phone
+	patient.Address = strings.TrimSpace(req.Address)
+	patient.UpdatedAt = time.Now().UTC()
+
+	// Duplikasi NIK/BPJS dijaga oleh constraint unik dan dipetakan repository menjadi 409.
+	if err := s.patientRepo.Update(ctx, patient); err != nil {
+		return nil, fmt.Errorf("gagal memperbarui pasien: %w", err)
+	}
+	return patient, nil
+}
+
 // ListPatients mengembalikan daftar pasien terpaginasi pada tenant aktif.
 func (s *Service) ListPatients(ctx context.Context, rawTenant string, page, limit int, keyword string) ([]Patient, int64, error) {
 	tenantID, err := s.resolveTenantID(ctx, rawTenant)
