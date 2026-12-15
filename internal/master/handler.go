@@ -21,36 +21,16 @@ func NewHandler(svc *Service) *Handler {
 	return &Handler{svc: svc}
 }
 
-// RegisterRoutes mendaftarkan seluruh rute master pada group /api/v1.
-func (h *Handler) RegisterRoutes(rg *gin.RouterGroup) {
-	patients := rg.Group("/patients")
-	{
-		patients.POST("/validate-bpjs", h.ValidateBPJS)
-		patients.POST("/search", h.SearchPatientByNIK)
-		patients.POST("/search-bpjs", h.SearchPatientByBPJS)
-		patients.POST("", h.RegisterPatient)
-		patients.GET("", h.ListPatients)
-		patients.GET("/:id", h.GetPatientByID)
-		patients.PUT("/:id", h.UpdatePatient)
+// GetCurrentTenant menangani GET /api/v1/tenants/me. Tenant diambil dari token, sehingga
+// pengguna hanya bisa melihat Puskesmas miliknya sendiri.
+func (h *Handler) GetCurrentTenant(c *gin.Context) {
+	tenant, err := h.svc.GetCurrentTenant(c.Request.Context(), middleware.GetTenantID(c))
+	if err != nil {
+		handleServiceError(c, err)
+		return
 	}
 
-	// Alias rute sesuai soal latihan Hari ke-2 (POST /api/v1/master/patients/search-bpjs).
-	masterPatients := rg.Group("/master/patients")
-	{
-		masterPatients.POST("/search-bpjs", h.SearchPatientByBPJS)
-	}
-
-	clinics := rg.Group("/clinics")
-	{
-		clinics.POST("", h.CreateClinic)
-		clinics.GET("", h.ListClinics)
-	}
-
-	doctors := rg.Group("/doctors")
-	{
-		doctors.POST("", h.CreateDoctor)
-		doctors.GET("", h.ListDoctors)
-	}
+	response.OK(c, "data puskesmas ditemukan", ToTenantResponse(tenant))
 }
 
 // ValidateBPJS menangani POST /api/v1/patients/validate-bpjs.

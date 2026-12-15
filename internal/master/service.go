@@ -64,6 +64,15 @@ func (s *Service) resolveTenantID(ctx context.Context, rawTenant string) (uuid.U
 	return tenant.ID, nil
 }
 
+// GetCurrentTenant mengambil data Puskesmas tempat pengguna login.
+func (s *Service) GetCurrentTenant(ctx context.Context, rawTenant string) (*Tenant, error) {
+	tenant, err := s.tenantRepo.FindByIDOrCode(ctx, rawTenant)
+	if err != nil {
+		return nil, fmt.Errorf("gagal mengambil tenant: %w", err)
+	}
+	return tenant, nil
+}
+
 // ValidateBPJS memvalidasi NIK, nomor BPJS, dan gender serta mengembalikan nomor tersamarkan.
 func (s *Service) ValidateBPJS(req ValidateBPJSRequest) (*ValidateBPJSResponse, error) {
 	nik := strings.TrimSpace(req.NIK)

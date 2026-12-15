@@ -322,7 +322,7 @@ func (r *GormDoctorRepository) List(ctx context.Context, tenantID uuid.UUID, pag
 
 	offset := (page - 1) * limit
 	if err := r.db.WithContext(ctx).
-		Preload("Clinic").
+		Preload("Clinic", "tenant_id = ?", tenantID).
 		Where("tenant_id = ?", tenantID).
 		Order("full_name ASC").
 		Offset(offset).

@@ -224,3 +224,29 @@ func TestSeedPasswordMatchesHash(t *testing.T) {
 		}
 	}
 }
+
+func TestCurrentTenantFollowsToken(t *testing.T) {
+	r := newTestRouter(t, nil)
+	for username, want := range map[string]uuid.UUID{"menteng": tenant01, "gambir": tenant02} {
+		w := do(r, http.MethodPost, "/api/v1/auth/login", loginBody(username, testPassword), nil)
+		var login struct {
+			Data auth.LoginResponse `json:"data"`
+		}
+		if err := json.Unmarshal(w.Body.Bytes(), &login); err != nil {
+			t.Fatal(err)
+		}
+
+		w = do(r, http.MethodGet, "/api/v1/tenants/me", "", map[string]string{
+			"Authorization": "Bearer " + login.Data.AccessToken,
+		})
+		var got struct {
+			Data master.TenantResponse `json:"data"`
+		}
+		if err := json.Unmarshal(w.Body.Bytes(), &got); err != nil {
+			t.Fatal(err)
+		}
+		if w.Code != http.StatusOK || got.Data.ID != want.String() {
+			t.Fatalf("%s: status = %d, data = %+v, want tenant %s", username, w.Code, got.Data, want)
+		}
+	}
+}
