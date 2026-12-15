@@ -1,0 +1,8 @@
+# Kredensial lokal
+.env
+
+# Hasil build dan debug
+*.exe
+__debug_bin*
+*.test
+*.out
