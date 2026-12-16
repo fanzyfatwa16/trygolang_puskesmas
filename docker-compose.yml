@@ -1,6 +1,6 @@
 services:
   postgres:
-    image: postgres:16-alpine
+    image: postgres:18-alpine
     container_name: puskesmas-postgres
     environment:
       POSTGRES_DB: ${DB_NAME:-puskesmas}
@@ -12,9 +12,36 @@ services:
       - postgres_data:/var/lib/postgresql/data
       - ./migrations/001_init_master.sql:/docker-entrypoint-initdb.d/001_init_master.sql:ro
       - ./migrations/002_seed_master.sql:/docker-entrypoint-initdb.d/002_seed_master.sql:ro
+      - ./migrations/003_init_visit_medical.sql:/docker-entrypoint-initdb.d/003_init_visit_medical.sql:ro
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U ${DB_USER:-postgres} -d ${DB_NAME:-puskesmas}"]
+      test: [ "CMD-SHELL", "pg_isready -U ${DB_USER:-postgres} -d ${DB_NAME:-puskesmas}" ]
       interval: 5s
+      timeout: 5s
+      retries: 5
+
+  api:
+    build: .
+    container_name: puskesmas-api
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      APP_ENV: ${APP_ENV:-development}
+      PORT: "8080"
+      # Di dalam Docker, database diakses lewat nama service, bukan localhost
+      DB_DSN: ""
+      DB_HOST: postgres
+      DB_PORT: "5432"
+      DB_USER: ${DB_USER:-postgres}
+      DB_PASSWORD: ${DB_PASSWORD:-postgres}
+      DB_NAME: ${DB_NAME:-puskesmas}
+      DB_SSLMODE: disable
+      JWT_SECRET: ${JWT_SECRET:?JWT_SECRET wajib diisi di file .env}
+    ports:
+      - "${PORT:-8080}:8080"
+    healthcheck:
+      test: [ "CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/api/v1/health" ]
+      interval: 10s
       timeout: 5s
       retries: 5
 
