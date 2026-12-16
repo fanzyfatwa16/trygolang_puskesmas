@@ -1,6 +1,7 @@
 package visit
 
 import (
+	"GoLang/internal/contract"
 	"GoLang/pkg/validator"
 	"context"
 	"fmt"
@@ -43,20 +44,17 @@ func (s *Service) RegisterVisit(ctx context.Context, rawTenant string, req Creat
 		return nil, nil, fmt.Errorf("gagal validasi doctor_id: %w", err)
 	}
 
-	exists, err := s.master.PatientExists(ctx, tenantID, patientID)
+	check, err := s.master.CheckRegistration(ctx, tenantID, patientID, doctorID, clinicID)
 	if err != nil {
-		return nil, nil, fmt.Errorf("gagal memeriksa pasien: %w", err)
+		return nil, nil, fmt.Errorf("gagal memeriksa data master: %w", err)
 	}
-	if !exists {
+	switch {
+	case !check.PatientExists:
 		return nil, nil, ErrPatientNotFound
-	}
-
-	belongs, err := s.master.DoctorBelongsToClinic(ctx, tenantID, doctorID, clinicID)
-	if err != nil {
-		return nil, nil, fmt.Errorf("gagal memeriksa dokter: %w", err)
-	}
-	if !belongs {
+	case !check.DoctorInClinic:
 		return nil, nil, ErrDoctorNotInClinic
+	case !check.BPJSActive:
+		return nil, nil, ErrBPJSInactive
 	}
 
 	now := s.now()
@@ -125,4 +123,29 @@ func parseVisitScope(rawTenant, rawVisitID string) (tenantID, visitID uuid.UUID,
 		return uuid.Nil, uuid.Nil, fmt.Errorf("gagal validasi ID kunjungan: %w", err)
 	}
 	return tenantID, visitID, nil
+}
+
+// GetVisitState menjawab status kunjungan dan dokter yang ditugaskan untuk modul medical.
+func (s *Service) GetVisitState(ctx context.Context, tenantID, visitID uuid.UUID) (contract.VisitState, error) {
+	detail, err := s.repo.FindDetail(ctx, tenantID, visitID)
+	if err != nil {
+		return contract.VisitState{}, fmt.Errorf("gagal mengambil status kunjungan: %w", err)
+	}
+	return contract.VisitState{Status: detail.Visit.Status, DoctorID: detail.Visit.DoctorID}, nil
+}
+
+// previousStatus berisi satu-satunya status asal yang sah untuk perubahan dari modul medical.
+// TTV_DONE tidak ada di sini karena hanya boleh diubah lewat pencatatan TTV.
+var previousStatus = map[string]string{
+	StatusExamined:  StatusTTVDone,
+	StatusCompleted: StatusExamined,
+}
+
+// UpdateVisitStatus mengubah status kunjungan sesuai urutan alur.
+func (s *Service) UpdateVisitStatus(ctx context.Context, tenantID, visitID uuid.UUID, newStatus string) error {
+	from, ok := previousStatus[newStatus]
+	if !ok {
+		return contract.ErrInvalidTransition
+	}
+	return s.repo.UpdateStatus(ctx, tenantID, visitID, from, newStatus)
 }

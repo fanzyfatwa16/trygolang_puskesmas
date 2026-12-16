@@ -3,7 +3,10 @@ package middleware
 import (
 	"GoLang/pkg/response"
 	"GoLang/pkg/token"
+	"context"
 	"crypto/rand"
+	"crypto/sha256"
+	"crypto/subtle"
 	"encoding/hex"
 	"fmt"
 	"log"
@@ -21,6 +24,10 @@ const (
 	ContextTenantID = "tenant_id"
 	// HeaderCorrelationID adalah header HTTP untuk meneruskan correlation ID.
 	HeaderCorrelationID = "X-Correlation-ID"
+	// HeaderTenantID adalah header untuk meneruskan tenant antar-service. Hanya dibaca di rute internal.
+	HeaderTenantID = "X-Tenant-ID"
+	// HeaderInternalKey adalah header kunci rahasia antar-service.
+	HeaderInternalKey = "X-Internal-Service-Key"
 	// ContextUserID adalah key context Gin untuk ID pengguna yang sudah login.
 	ContextUserID = "user_id"
 	// ContextRole adalah key context Gin untuk role pengguna yang sudah login.
@@ -36,6 +43,8 @@ func CorrelationID() gin.HandlerFunc {
 		}
 		c.Set(ContextCorrelationID, id)
 		c.Header(HeaderCorrelationID, id)
+		// Disimpan juga di context request agar bisa diteruskan ke service lain.
+		c.Request = c.Request.WithContext(context.WithValue(c.Request.Context(), correlationKey{}, id))
 		c.Next()
 	}
 }
@@ -55,6 +64,22 @@ func RequireAuth(tokens *token.Manager) gin.HandlerFunc {
 		c.Set(ContextTenantID, claims.TenantID)
 		c.Set(ContextUserID, claims.Subject)
 		c.Set(ContextRole, claims.Role)
+		c.Next()
+	}
+}
+
+// RequireInternalKey menjaga rute /internal: hanya service lain yang memegang kunci yang boleh masuk.
+// Setelah kunci terbukti benar, barulah X-Tenant-ID dipercaya.
+func RequireInternalKey(key string) gin.HandlerFunc {
+	want := sha256.Sum256([]byte(key))
+	return func(c *gin.Context) {
+		got := sha256.Sum256([]byte(c.GetHeader(HeaderInternalKey)))
+		if key == "" || subtle.ConstantTimeCompare(got[:], want[:]) != 1 {
+			response.Error(c, http.StatusUnauthorized, "akses internal ditolak", nil)
+			c.Abort()
+			return
+		}
+		c.Set(ContextTenantID, strings.TrimSpace(c.GetHeader(HeaderTenantID)))
 		c.Next()
 	}
 }
@@ -99,6 +124,15 @@ func GetCorrelationID(c *gin.Context) string {
 		}
 	}
 	return ""
+}
+
+// correlationKey adalah key context Go (bukan Gin) untuk correlation ID.
+type correlationKey struct{}
+
+// CorrelationIDFromContext mengambil correlation ID dari context request untuk diteruskan ke service lain.
+func CorrelationIDFromContext(ctx context.Context) string {
+	id, _ := ctx.Value(correlationKey{}).(string)
+	return id
 }
 
 func generateCorrelationID() string {

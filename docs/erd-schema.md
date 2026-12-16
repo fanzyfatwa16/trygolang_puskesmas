@@ -1,6 +1,6 @@
 # ERD Puskesmas Multi-Tenant
 
-DDL lengkap: [001_init_master.sql](../migrations/001_init_master.sql) (master) dan [003_init_visit_medical.sql](../migrations/003_init_visit_medical.sql) (kunjungan dan medis). Semua primary key memakai UUID.
+DDL lengkap: [001_init_master.sql](../migrations/001_init_master.sql) (master), [003_init_visit_medical.sql](../migrations/003_init_visit_medical.sql) (kunjungan dan medis), dan [004_add_bpjs_active.sql](../migrations/004_add_bpjs_active.sql) (status BPJS). Semua primary key memakai UUID.
 
 ## Master data
 
@@ -32,6 +32,7 @@ erDiagram
         uuid tenant_id FK
         char nik "16 digit"
         varchar no_bpjs "13 digit"
+        boolean bpjs_active
         varchar gender "L atau P"
         varchar full_name
         date birth_date

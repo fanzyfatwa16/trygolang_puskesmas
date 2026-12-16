@@ -13,6 +13,7 @@ services:
       - ./migrations/001_init_master.sql:/docker-entrypoint-initdb.d/001_init_master.sql:ro
       - ./migrations/002_seed_master.sql:/docker-entrypoint-initdb.d/002_seed_master.sql:ro
       - ./migrations/003_init_visit_medical.sql:/docker-entrypoint-initdb.d/003_init_visit_medical.sql:ro
+      - ./migrations/004_add_bpjs_active.sql:/docker-entrypoint-initdb.d/004_add_bpjs_active.sql:ro
     healthcheck:
       test: [ "CMD-SHELL", "pg_isready -U ${DB_USER:-postgres} -d ${DB_NAME:-puskesmas}" ]
       interval: 5s

@@ -1,10 +1,12 @@
 package visit
 
 import (
+	"GoLang/internal/contract"
 	"GoLang/pkg/middleware"
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -16,25 +18,30 @@ import (
 )
 
 var (
-	testTenant  = uuid.New()
-	testPatient = uuid.New()
-	testClinic  = uuid.New()
-	testDoctor  = uuid.New()
-	dbErrorID   = uuid.New()
+	testTenant   = uuid.New()
+	testPatient  = uuid.New()
+	testClinic   = uuid.New()
+	testDoctor   = uuid.New()
+	dbErrorID    = uuid.New()
+	masterDownID = uuid.New()
+	inactiveBPJS = uuid.New()
 )
 
 // fakeMaster hanya mengenal satu pasien, satu dokter, dan satu poli pada testTenant.
 type fakeMaster struct{}
 
-func (fakeMaster) PatientExists(_ context.Context, tenantID, patientID uuid.UUID) (bool, error) {
-	if patientID == dbErrorID {
-		return false, errors.New("rahasia: koneksi database putus")
+func (fakeMaster) CheckRegistration(_ context.Context, tenantID, patientID, doctorID, clinicID uuid.UUID) (contract.RegistrationCheck, error) {
+	switch patientID {
+	case dbErrorID:
+		return contract.RegistrationCheck{}, errors.New("rahasia: koneksi database putus")
+	case masterDownID:
+		return contract.RegistrationCheck{}, fmt.Errorf("%w: rahasia alamat service", contract.ErrUnavailable)
 	}
-	return tenantID == testTenant && patientID == testPatient, nil
-}
-
-func (fakeMaster) DoctorBelongsToClinic(_ context.Context, tenantID, doctorID, clinicID uuid.UUID) (bool, error) {
-	return tenantID == testTenant && doctorID == testDoctor && clinicID == testClinic, nil
+	return contract.RegistrationCheck{
+		PatientExists:  tenantID == testTenant && (patientID == testPatient || patientID == inactiveBPJS),
+		BPJSActive:     patientID != inactiveBPJS,
+		DoctorInClinic: tenantID == testTenant && doctorID == testDoctor && clinicID == testClinic,
+	}, nil
 }
 
 type fakeRepo struct {
@@ -82,6 +89,8 @@ func TestRegisterVisitNegativeCases(t *testing.T) {
 		{"patient_id bukan UUID", `{"patient_id":"1","clinic_id":"2","doctor_id":"3"}`, testTenant, http.StatusBadRequest},
 		{"field kosong", `{}`, testTenant, http.StatusBadRequest},
 		{"database error", visitBody(dbErrorID, testClinic, testDoctor), testTenant, http.StatusInternalServerError},
+		{"BPJS tidak aktif", visitBody(inactiveBPJS, testClinic, testDoctor), testTenant, http.StatusBadRequest},
+		{"master-svc mati", visitBody(masterDownID, testClinic, testDoctor), testTenant, http.StatusServiceUnavailable},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {

@@ -185,7 +185,7 @@ func (r *GormPatientRepository) Update(ctx context.Context, patient *Patient) er
 	result := r.db.WithContext(ctx).
 		Model(&Patient{}).
 		Where("tenant_id = ? AND id = ?", patient.TenantID, patient.ID).
-		Select("NIK", "NoBPJS", "Gender", "FullName", "BirthDate", "Phone", "Address", "UpdatedAt").
+		Select("NIK", "NoBPJS", "BPJSActive", "Gender", "FullName", "BirthDate", "Phone", "Address", "UpdatedAt").
 		Updates(patient)
 	if result.Error != nil {
 		if mapped := mapPatientUniqueError(result.Error); mapped != nil {

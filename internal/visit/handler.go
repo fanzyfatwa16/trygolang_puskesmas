@@ -1,6 +1,7 @@
 package visit
 
 import (
+	"GoLang/internal/contract"
 	"GoLang/pkg/middleware"
 	"GoLang/pkg/request"
 	"GoLang/pkg/response"
@@ -69,6 +70,7 @@ func handleServiceError(c *gin.Context, err error) {
 	switch {
 	case errors.Is(err, validator.ErrInvalidUUID),
 		errors.Is(err, ErrDoctorNotInClinic),
+		errors.Is(err, ErrBPJSInactive),
 		errors.Is(err, ErrVitalSignOutOfRange),
 		errors.Is(err, ErrEmptyChiefComplaint):
 		response.Error(c, http.StatusBadRequest, "validasi input gagal", err.Error())
@@ -76,8 +78,12 @@ func handleServiceError(c *gin.Context, err error) {
 		errors.Is(err, ErrVisitNotFound):
 		response.Error(c, http.StatusNotFound, "data tidak ditemukan", err.Error())
 	case errors.Is(err, ErrDuplicateVisit),
-		errors.Is(err, ErrVitalSignNotAllowed):
+		errors.Is(err, ErrVitalSignNotAllowed),
+		errors.Is(err, contract.ErrInvalidTransition):
 		response.Error(c, http.StatusConflict, "konflik data", err.Error())
+	case errors.Is(err, contract.ErrUnavailable):
+		log.Printf("[ERROR] %s %s: %v", c.Request.Method, c.Request.URL.Path, err)
+		response.Error(c, http.StatusServiceUnavailable, contract.ErrUnavailable.Error(), nil)
 	default:
 		// Detail error hanya dicatat di log server (OWASP API8:2023).
 		log.Printf("[ERROR] %s %s: %v", c.Request.Method, c.Request.URL.Path, err)

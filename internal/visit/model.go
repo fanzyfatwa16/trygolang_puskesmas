@@ -1,18 +1,18 @@
 package visit
 
 import (
+	"GoLang/internal/contract"
 	"time"
 
 	"github.com/google/uuid"
 )
 
-// Status kunjungan. Urutannya tidak boleh dilompati:
-// REGISTERED -> TTV_DONE -> EXAMINED -> COMPLETED.
+// Status kunjungan memakai kontrak bersama agar sama di semua service.
 const (
-	StatusRegistered = "REGISTERED" // sudah daftar di loket
-	StatusTTVDone    = "TTV_DONE"   // tanda-tanda vital sudah dicatat perawat
-	StatusExamined   = "EXAMINED"   // sudah didiagnosis dokter
-	StatusCompleted  = "COMPLETED"  // resep sudah terbit, kunjungan selesai
+	StatusRegistered = contract.StatusRegistered
+	StatusTTVDone    = contract.StatusTTVDone
+	StatusExamined   = contract.StatusExamined
+	StatusCompleted  = contract.StatusCompleted
 )
 
 // QueueStatusWaiting adalah status awal antrean setelah pasien mendaftar.

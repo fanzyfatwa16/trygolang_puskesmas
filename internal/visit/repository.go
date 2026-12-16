@@ -1,6 +1,7 @@
 package visit
 
 import (
+	"GoLang/internal/contract"
 	"context"
 	"errors"
 	"fmt"
@@ -20,7 +21,9 @@ var (
 	// ErrDoctorNotInClinic menandakan dokter tidak aktif atau bukan dokter poli yang dipilih.
 	ErrDoctorNotInClinic = errors.New("dokter tidak terdaftar pada poli yang dipilih")
 	// ErrVisitNotFound menandakan kunjungan tidak ada pada tenant aktif.
-	ErrVisitNotFound = errors.New("kunjungan tidak ditemukan")
+	ErrVisitNotFound = contract.ErrVisitNotFound
+	// ErrBPJSInactive menandakan kepesertaan BPJS pasien tidak aktif.
+	ErrBPJSInactive = errors.New("status BPJS pasien tidak aktif")
 	// ErrVitalSignNotAllowed menandakan TTV sudah pernah diisi (status bukan REGISTERED).
 	ErrVitalSignNotAllowed = errors.New("TTV hanya bisa diisi satu kali, saat status kunjungan REGISTERED")
 )
@@ -28,8 +31,7 @@ var (
 // MasterReader adalah kontrak data master yang dibutuhkan modul visit. Interface ini ditulis di
 // sisi pemakai agar visit tidak meng-import master (mencegah circular import).
 type MasterReader interface {
-	PatientExists(ctx context.Context, tenantID, patientID uuid.UUID) (bool, error)
-	DoctorBelongsToClinic(ctx context.Context, tenantID, doctorID, clinicID uuid.UUID) (bool, error)
+	CheckRegistration(ctx context.Context, tenantID, patientID, doctorID, clinicID uuid.UUID) (contract.RegistrationCheck, error)
 }
 
 // Repository mendefinisikan kontrak penyimpanan kunjungan dan antrean.
@@ -37,6 +39,7 @@ type Repository interface {
 	RegisterVisitWithQueue(ctx context.Context, v *Visit) (*Queue, error)
 	RecordVitalSign(ctx context.Context, ttv *VitalSign) (*VisitDetail, error)
 	FindDetail(ctx context.Context, tenantID, visitID uuid.UUID) (*VisitDetail, error)
+	UpdateStatus(ctx context.Context, tenantID, visitID uuid.UUID, from, to string) error
 }
 
 // GormRepository adalah implementasi GORM PostgreSQL untuk Repository.
@@ -169,4 +172,28 @@ func findDetail(db *gorm.DB, tenantID, visitID uuid.UUID) (*VisitDetail, error) 
 		d.VitalSign = &ttv
 	}
 	return &d, nil
+}
+
+// UpdateStatus mengubah status hanya jika status saat ini masih from. Memanggil ulang dengan
+// status yang sama dianggap berhasil, sehingga aman diulang setelah koneksi antar-service terputus.
+// Memakai UPDATE langsung, bukan FOR UPDATE, agar tidak saling menunggu dengan foreign key diagnosis.
+func (r *GormRepository) UpdateStatus(ctx context.Context, tenantID, visitID uuid.UUID, from, to string) error {
+	result := r.db.WithContext(ctx).Model(&Visit{}).
+		Where("tenant_id = ? AND id = ? AND status = ?", tenantID, visitID, from).
+		Updates(Visit{Status: to, UpdatedAt: time.Now().UTC()})
+	if result.Error != nil || result.RowsAffected > 0 {
+		return result.Error
+	}
+
+	var current Visit
+	if err := r.db.WithContext(ctx).Where("tenant_id = ? AND id = ?", tenantID, visitID).First(&current).Error; err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return ErrVisitNotFound
+		}
+		return err
+	}
+	if current.Status != to {
+		return contract.ErrInvalidTransition
+	}
+	return nil
 }
