@@ -60,3 +60,10 @@ type VitalSign struct {
 	CreatedAt      time.Time
 	UpdatedAt      time.Time
 }
+
+// VisitDetail menggabungkan kunjungan, antrean, dan TTV. Bukan tabel; VitalSign nil jika belum diisi.
+type VisitDetail struct {
+	Visit     Visit
+	Queue     Queue
+	VitalSign *VitalSign
+}

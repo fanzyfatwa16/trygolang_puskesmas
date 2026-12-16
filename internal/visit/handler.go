@@ -38,14 +38,45 @@ func (h *Handler) RegisterVisit(c *gin.Context) {
 	response.Created(c, "pendaftaran kunjungan berhasil", ToVisitResponse(v, q))
 }
 
+// RecordVitalSign menangani POST /api/v1/visits/:id/vital-signs.
+func (h *Handler) RecordVitalSign(c *gin.Context) {
+	var req CreateVitalSignRequest
+	if !request.BindJSON(c, &req) {
+		return
+	}
+
+	detail, err := h.svc.RecordVitalSign(c.Request.Context(), middleware.GetTenantID(c), c.Param("id"), req)
+	if err != nil {
+		handleServiceError(c, err)
+		return
+	}
+
+	response.Created(c, "TTV berhasil dicatat", ToVisitDetailResponse(detail))
+}
+
+// GetVisit menangani GET /api/v1/visits/:id dengan UUID (OWASP API1:2023 BOLA).
+func (h *Handler) GetVisit(c *gin.Context) {
+	detail, err := h.svc.GetVisit(c.Request.Context(), middleware.GetTenantID(c), c.Param("id"))
+	if err != nil {
+		handleServiceError(c, err)
+		return
+	}
+
+	response.OK(c, "data kunjungan ditemukan", ToVisitDetailResponse(detail))
+}
+
 func handleServiceError(c *gin.Context, err error) {
 	switch {
 	case errors.Is(err, validator.ErrInvalidUUID),
-		errors.Is(err, ErrDoctorNotInClinic):
+		errors.Is(err, ErrDoctorNotInClinic),
+		errors.Is(err, ErrVitalSignOutOfRange),
+		errors.Is(err, ErrEmptyChiefComplaint):
 		response.Error(c, http.StatusBadRequest, "validasi input gagal", err.Error())
-	case errors.Is(err, ErrPatientNotFound):
+	case errors.Is(err, ErrPatientNotFound),
+		errors.Is(err, ErrVisitNotFound):
 		response.Error(c, http.StatusNotFound, "data tidak ditemukan", err.Error())
-	case errors.Is(err, ErrDuplicateVisit):
+	case errors.Is(err, ErrDuplicateVisit),
+		errors.Is(err, ErrVitalSignNotAllowed):
 		response.Error(c, http.StatusConflict, "konflik data", err.Error())
 	default:
 		// Detail error hanya dicatat di log server (OWASP API8:2023).

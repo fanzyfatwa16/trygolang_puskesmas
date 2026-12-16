@@ -37,7 +37,10 @@ func (fakeMaster) DoctorBelongsToClinic(_ context.Context, tenantID, doctorID, c
 	return tenantID == testTenant && doctorID == testDoctor && clinicID == testClinic, nil
 }
 
-type fakeRepo struct{ saved []*Visit }
+type fakeRepo struct {
+	Repository
+	saved []*Visit
+}
 
 func (f *fakeRepo) RegisterVisitWithQueue(_ context.Context, v *Visit) (*Queue, error) {
 	if len(f.saved) > 0 {
@@ -48,12 +51,16 @@ func (f *fakeRepo) RegisterVisitWithQueue(_ context.Context, v *Visit) (*Queue, 
 }
 
 func send(svc *Service, tenantID uuid.UUID, body string) *httptest.ResponseRecorder {
+	return sendTo(svc, tenantID, http.MethodPost, "/api/v1/visits", body)
+}
+
+func sendTo(svc *Service, tenantID uuid.UUID, method, path, body string) *httptest.ResponseRecorder {
 	gin.SetMode(gin.TestMode)
 	r := gin.New()
 	r.Use(func(c *gin.Context) { c.Set(middleware.ContextTenantID, tenantID.String()) })
 	NewHandler(svc).RegisterRoutes(r.Group("/api/v1"))
 	w := httptest.NewRecorder()
-	r.ServeHTTP(w, httptest.NewRequest(http.MethodPost, "/api/v1/visits", strings.NewReader(body)))
+	r.ServeHTTP(w, httptest.NewRequest(method, path, strings.NewReader(body)))
 	return w
 }
 

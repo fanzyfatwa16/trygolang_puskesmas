@@ -19,6 +19,10 @@ var (
 	ErrPatientNotFound = errors.New("pasien tidak ditemukan")
 	// ErrDoctorNotInClinic menandakan dokter tidak aktif atau bukan dokter poli yang dipilih.
 	ErrDoctorNotInClinic = errors.New("dokter tidak terdaftar pada poli yang dipilih")
+	// ErrVisitNotFound menandakan kunjungan tidak ada pada tenant aktif.
+	ErrVisitNotFound = errors.New("kunjungan tidak ditemukan")
+	// ErrVitalSignNotAllowed menandakan TTV sudah pernah diisi (status bukan REGISTERED).
+	ErrVitalSignNotAllowed = errors.New("TTV hanya bisa diisi satu kali, saat status kunjungan REGISTERED")
 )
 
 // MasterReader adalah kontrak data master yang dibutuhkan modul visit. Interface ini ditulis di
@@ -31,6 +35,8 @@ type MasterReader interface {
 // Repository mendefinisikan kontrak penyimpanan kunjungan dan antrean.
 type Repository interface {
 	RegisterVisitWithQueue(ctx context.Context, v *Visit) (*Queue, error)
+	RecordVitalSign(ctx context.Context, ttv *VitalSign) (*VisitDetail, error)
+	FindDetail(ctx context.Context, tenantID, visitID uuid.UUID) (*VisitDetail, error)
 }
 
 // GormRepository adalah implementasi GORM PostgreSQL untuk Repository.
@@ -99,4 +105,68 @@ func (r *GormRepository) RegisterVisitWithQueue(ctx context.Context, v *Visit) (
 		return nil, err
 	}
 	return created, nil
+}
+
+// RecordVitalSign menyimpan TTV dan mengubah status kunjungan menjadi TTV_DONE dalam satu transaksi.
+func (r *GormRepository) RecordVitalSign(ctx context.Context, ttv *VitalSign) (*VisitDetail, error) {
+	var detail *VisitDetail
+
+	err := r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		// Kunci kunjungan agar dua perawat tidak mengubah status yang sama bersamaan (lost update).
+		var v Visit
+		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).
+			Where("tenant_id = ? AND id = ?", ttv.TenantID, ttv.VisitID).
+			First(&v).Error; err != nil {
+			if errors.Is(err, gorm.ErrRecordNotFound) {
+				return ErrVisitNotFound
+			}
+			return err
+		}
+		if v.Status != StatusRegistered {
+			return ErrVitalSignNotAllowed
+		}
+
+		if err := tx.Create(ttv).Error; err != nil {
+			return err
+		}
+		if err := tx.Model(&v).Updates(Visit{Status: StatusTTVDone, UpdatedAt: ttv.CreatedAt}).Error; err != nil {
+			return err
+		}
+
+		var err error
+		detail, err = findDetail(tx, ttv.TenantID, ttv.VisitID)
+		return err
+	})
+	if err != nil {
+		return nil, err
+	}
+	return detail, nil
+}
+
+// FindDetail mengambil kunjungan beserta antrean dan TTV dalam ruang lingkup tenantID.
+func (r *GormRepository) FindDetail(ctx context.Context, tenantID, visitID uuid.UUID) (*VisitDetail, error) {
+	return findDetail(r.db.WithContext(ctx), tenantID, visitID)
+}
+
+func findDetail(db *gorm.DB, tenantID, visitID uuid.UUID) (*VisitDetail, error) {
+	var d VisitDetail
+	if err := db.Where("tenant_id = ? AND id = ?", tenantID, visitID).First(&d.Visit).Error; err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return nil, ErrVisitNotFound
+		}
+		return nil, err
+	}
+	if err := db.Where("tenant_id = ? AND visit_id = ?", tenantID, visitID).First(&d.Queue).Error; err != nil {
+		return nil, err
+	}
+
+	var ttv VitalSign
+	result := db.Where("tenant_id = ? AND visit_id = ?", tenantID, visitID).Limit(1).Find(&ttv)
+	if result.Error != nil {
+		return nil, result.Error
+	}
+	if result.RowsAffected > 0 {
+		d.VitalSign = &ttv
+	}
+	return &d, nil
 }

@@ -78,3 +78,51 @@ func (s *Service) RegisterVisit(ctx context.Context, rawTenant string, req Creat
 	}
 	return v, q, nil
 }
+
+// RecordVitalSign mencatat TTV untuk kunjungan berstatus REGISTERED.
+func (s *Service) RecordVitalSign(ctx context.Context, rawTenant, rawVisitID string, req CreateVitalSignRequest) (*VisitDetail, error) {
+	tenantID, visitID, err := parseVisitScope(rawTenant, rawVisitID)
+	if err != nil {
+		return nil, err
+	}
+	ttv, err := newVitalSign(req)
+	if err != nil {
+		return nil, err
+	}
+
+	now := s.now().UTC()
+	ttv.ID = uuid.New()
+	ttv.TenantID = tenantID
+	ttv.VisitID = visitID
+	ttv.CreatedAt = now
+	ttv.UpdatedAt = now
+
+	detail, err := s.repo.RecordVitalSign(ctx, ttv)
+	if err != nil {
+		return nil, fmt.Errorf("gagal mencatat TTV: %w", err)
+	}
+	return detail, nil
+}
+
+// GetVisit mengambil detail kunjungan pada tenant aktif.
+func (s *Service) GetVisit(ctx context.Context, rawTenant, rawVisitID string) (*VisitDetail, error) {
+	tenantID, visitID, err := parseVisitScope(rawTenant, rawVisitID)
+	if err != nil {
+		return nil, err
+	}
+	detail, err := s.repo.FindDetail(ctx, tenantID, visitID)
+	if err != nil {
+		return nil, fmt.Errorf("gagal mengambil kunjungan: %w", err)
+	}
+	return detail, nil
+}
+
+func parseVisitScope(rawTenant, rawVisitID string) (tenantID, visitID uuid.UUID, err error) {
+	if tenantID, err = validator.ValidateUUID(rawTenant); err != nil {
+		return uuid.Nil, uuid.Nil, fmt.Errorf("gagal validasi tenant: %w", err)
+	}
+	if visitID, err = validator.ValidateUUID(rawVisitID); err != nil {
+		return uuid.Nil, uuid.Nil, fmt.Errorf("gagal validasi ID kunjungan: %w", err)
+	}
+	return tenantID, visitID, nil
+}

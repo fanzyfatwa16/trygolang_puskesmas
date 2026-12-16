@@ -41,3 +41,50 @@ func ToVisitResponse(v *Visit, q *Queue) VisitResponse {
 		CreatedAt:   v.CreatedAt.Format(time.RFC3339),
 	}
 }
+
+// CreateVitalSignRequest membatasi field TTV dari perawat (mitigasi API3:2023 BOPLA).
+// Field status sengaja tidak ada agar client tidak bisa melompati alur kunjungan.
+type CreateVitalSignRequest struct {
+	ChiefComplaint string  `json:"chief_complaint" binding:"required,max=1000"`
+	SystolicBP     int     `json:"systolic_bp" binding:"required"`
+	DiastolicBP    int     `json:"diastolic_bp" binding:"required"`
+	TemperatureC   float64 `json:"temperature_c" binding:"required"`
+	WeightKg       float64 `json:"weight_kg" binding:"required"`
+	HeightCm       float64 `json:"height_cm" binding:"required"`
+}
+
+// VitalSignResponse adalah DTO output tanda-tanda vital.
+type VitalSignResponse struct {
+	ID             string  `json:"id"`
+	ChiefComplaint string  `json:"chief_complaint"`
+	SystolicBP     int     `json:"systolic_bp"`
+	DiastolicBP    int     `json:"diastolic_bp"`
+	TemperatureC   float64 `json:"temperature_c"`
+	WeightKg       float64 `json:"weight_kg"`
+	HeightCm       float64 `json:"height_cm"`
+	CreatedAt      string  `json:"created_at"`
+}
+
+// VisitDetailResponse adalah DTO detail kunjungan. vital_signs bernilai null jika TTV belum diisi.
+type VisitDetailResponse struct {
+	VisitResponse
+	VitalSigns *VitalSignResponse `json:"vital_signs"`
+}
+
+// ToVisitDetailResponse memetakan VisitDetail ke VisitDetailResponse DTO.
+func ToVisitDetailResponse(d *VisitDetail) VisitDetailResponse {
+	resp := VisitDetailResponse{VisitResponse: ToVisitResponse(&d.Visit, &d.Queue)}
+	if ttv := d.VitalSign; ttv != nil {
+		resp.VitalSigns = &VitalSignResponse{
+			ID:             ttv.ID.String(),
+			ChiefComplaint: ttv.ChiefComplaint,
+			SystolicBP:     ttv.SystolicBP,
+			DiastolicBP:    ttv.DiastolicBP,
+			TemperatureC:   ttv.TemperatureC,
+			WeightKg:       ttv.WeightKg,
+			HeightCm:       ttv.HeightCm,
+			CreatedAt:      ttv.CreatedAt.Format(time.RFC3339),
+		}
+	}
+	return resp
+}
