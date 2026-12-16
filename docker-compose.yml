@@ -9,7 +9,7 @@ services:
     ports:
       - "${DB_PORT:-5432}:5432"
     volumes:
-      - postgres_data:/var/lib/postgresql/data
+      - postgres_data:/var/lib/postgresql
       - ./migrations/001_init_master.sql:/docker-entrypoint-initdb.d/001_init_master.sql:ro
       - ./migrations/002_seed_master.sql:/docker-entrypoint-initdb.d/002_seed_master.sql:ro
       - ./migrations/003_init_visit_medical.sql:/docker-entrypoint-initdb.d/003_init_visit_medical.sql:ro
