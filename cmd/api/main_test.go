@@ -3,6 +3,7 @@ package main
 import (
 	"GoLang/internal/auth"
 	"GoLang/internal/master"
+	"GoLang/internal/visit"
 	"GoLang/pkg/middleware"
 	"GoLang/pkg/token"
 	"context"
@@ -83,7 +84,7 @@ func newTestRouter(t *testing.T, dbPing func(context.Context) error) *gin.Engine
 	if err != nil {
 		t.Fatal(err)
 	}
-	return NewRouter(master.NewService(fakeTenants{}, nil, fakeClinics{}, nil), authSvc, tokens, dbPing)
+	return NewRouter(master.NewService(fakeTenants{}, nil, fakeClinics{}, nil), visit.NewService(nil, nil), authSvc, tokens, dbPing)
 }
 
 func do(r http.Handler, method, path, body string, headers map[string]string) *httptest.ResponseRecorder {

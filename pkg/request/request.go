@@ -1,4 +1,5 @@
-package master
+// Package request berisi helper pembacaan body request yang dipakai semua modul.
+package request
 
 import (
 	"GoLang/pkg/response"
@@ -23,8 +24,8 @@ func init() {
 	}
 }
 
-// bindJSON mengikat body ke DTO dan langsung menulis 400 jika JSON rusak atau melanggar tag binding.
-func bindJSON(c *gin.Context, dst interface{}) bool {
+// BindJSON mengikat body ke DTO dan langsung menulis 400 jika JSON rusak atau melanggar tag binding.
+func BindJSON(c *gin.Context, dst interface{}) bool {
 	err := c.ShouldBindJSON(dst)
 	if err == nil {
 		return true

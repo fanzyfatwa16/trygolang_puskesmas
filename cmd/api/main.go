@@ -3,6 +3,7 @@ package main
 import (
 	"GoLang/internal/auth"
 	"GoLang/internal/master"
+	"GoLang/internal/visit"
 	"GoLang/pkg/database"
 	"GoLang/pkg/token"
 	"context"
@@ -46,6 +47,8 @@ func main() {
 	doctorRepo := master.NewGormDoctorRepository(db)
 
 	masterSvc := master.NewService(tenantRepo, patientRepo, clinicRepo, doctorRepo)
+	// masterSvc memenuhi kontrak visit.MasterReader, sehingga visit tidak perlu meng-import master.
+	visitSvc := visit.NewService(visit.NewGormRepository(db), masterSvc)
 	dbPing := func(ctx context.Context) error {
 		sqlDB, err := db.DB()
 		if err != nil {
@@ -54,7 +57,7 @@ func main() {
 		return sqlDB.PingContext(ctx)
 	}
 
-	router := NewRouter(masterSvc, authSvc, tokens, dbPing)
+	router := NewRouter(masterSvc, visitSvc, authSvc, tokens, dbPing)
 
 	log.Printf("puskesmas-api listening on :%s", port)
 	if err := router.Run(":" + port); err != nil {

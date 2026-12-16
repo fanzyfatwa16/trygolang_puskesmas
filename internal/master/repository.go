@@ -54,6 +54,7 @@ type ClinicRepository interface {
 type DoctorRepository interface {
 	Create(ctx context.Context, doctor *Doctor) error
 	FindBySIP(ctx context.Context, tenantID uuid.UUID, sipNumber string) (*Doctor, error)
+	ExistsActiveInClinic(ctx context.Context, tenantID, doctorID, clinicID uuid.UUID) (bool, error)
 	List(ctx context.Context, tenantID uuid.UUID, page, limit int) ([]Doctor, int64, error)
 }
 
@@ -306,6 +307,17 @@ func (r *GormDoctorRepository) FindBySIP(ctx context.Context, tenantID uuid.UUID
 		return nil, err
 	}
 	return &doctor, nil
+}
+
+// ExistsActiveInClinic memeriksa apakah dokter aktif dan terdaftar pada poli aktif di tenantID.
+func (r *GormDoctorRepository) ExistsActiveInClinic(ctx context.Context, tenantID, doctorID, clinicID uuid.UUID) (bool, error) {
+	var total int64
+	err := r.db.WithContext(ctx).Model(&Doctor{}).
+		Joins("JOIN clinics ON clinics.id = doctors.clinic_id AND clinics.tenant_id = doctors.tenant_id").
+		Where("doctors.tenant_id = ? AND doctors.id = ? AND doctors.clinic_id = ?", tenantID, doctorID, clinicID).
+		Where("doctors.is_active AND clinics.is_active").
+		Count(&total).Error
+	return total > 0, err
 }
 
 // List mengembalikan daftar dokter terpaginasi beserta relasi Clinic pada tenantID.

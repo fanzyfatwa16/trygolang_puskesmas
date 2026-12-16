@@ -424,3 +424,27 @@ func (s *Service) ListDoctors(ctx context.Context, rawTenant string, page, limit
 	}
 	return s.doctorRepo.List(ctx, tenantID, page, limit)
 }
+
+// PatientExists memeriksa keberadaan pasien pada tenant aktif. Dipakai modul lain lewat interface.
+func (s *Service) PatientExists(ctx context.Context, tenantID, patientID uuid.UUID) (bool, error) {
+	if _, err := s.resolveTenantID(ctx, tenantID.String()); err != nil {
+		return false, ignoreNotFound(err)
+	}
+	if _, err := s.patientRepo.FindByID(ctx, tenantID, patientID); err != nil {
+		return false, ignoreNotFound(err)
+	}
+	return true, nil
+}
+
+// DoctorBelongsToClinic memeriksa apakah dokter aktif dan terdaftar pada poli yang dipilih.
+func (s *Service) DoctorBelongsToClinic(ctx context.Context, tenantID, doctorID, clinicID uuid.UUID) (bool, error) {
+	return s.doctorRepo.ExistsActiveInClinic(ctx, tenantID, doctorID, clinicID)
+}
+
+// ignoreNotFound mengubah "data tidak ada" menjadi nil; kegagalan lain seperti database mati tetap diteruskan.
+func ignoreNotFound(err error) error {
+	if errors.Is(err, ErrTenantNotFound) || errors.Is(err, ErrPatientNotFound) {
+		return nil
+	}
+	return err
+}

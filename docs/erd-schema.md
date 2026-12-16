@@ -1,6 +1,8 @@
-# ERD Master Data Multi-Tenant
+# ERD Puskesmas Multi-Tenant
 
-DDL lengkap: [001_init_master.sql](../migrations/001_init_master.sql). Semua primary key memakai UUID.
+DDL lengkap: [001_init_master.sql](../migrations/001_init_master.sql) (master) dan [003_init_visit_medical.sql](../migrations/003_init_visit_medical.sql) (kunjungan dan medis). Semua primary key memakai UUID.
+
+## Master data
 
 ```mermaid
 erDiagram
@@ -69,3 +71,86 @@ Kolom `created_at` dan `updated_at` ada di semua tabel.
 | doctors | `(tenant_id, sip_number)` | - | `tenant_id`, `clinic_id` |
 
 Semua foreign key memakai `ON DELETE RESTRICT`: puskesmas atau poli yang masih dipakai tidak bisa dihapus.
+
+## Kunjungan dan pemeriksaan medis
+
+Status kunjungan berurutan dan tidak boleh dilompati:
+`REGISTERED` → `TTV_DONE` → `EXAMINED` → `COMPLETED`.
+
+```mermaid
+erDiagram
+    patients ||--o{ visits : "berkunjung"
+    clinics ||--o{ visits : "dituju"
+    doctors ||--o{ visits : "menangani"
+    visits ||--o| queues : "mendapat"
+    visits ||--o| vital_signs : "diperiksa awal"
+    visits ||--o| diagnoses : "didiagnosis"
+    visits ||--o| prescriptions : "diberi"
+    prescriptions ||--o{ prescription_items : "berisi"
+
+    visits {
+        uuid id PK
+        uuid tenant_id FK
+        uuid patient_id FK
+        uuid clinic_id FK
+        uuid doctor_id FK
+        date visit_date
+        varchar status
+    }
+    queues {
+        uuid id PK
+        uuid tenant_id FK
+        uuid visit_id FK
+        uuid clinic_id FK
+        date queue_date
+        integer queue_number
+        varchar queue_code "contoh A-001"
+        varchar status
+    }
+    vital_signs {
+        uuid id PK
+        uuid tenant_id FK
+        uuid visit_id FK
+        text chief_complaint
+        integer systolic_bp
+        integer diastolic_bp
+        numeric temperature_c
+        numeric weight_kg
+        numeric height_cm
+    }
+    diagnoses {
+        uuid id PK
+        uuid tenant_id FK
+        uuid visit_id FK
+        uuid doctor_id FK
+        text anamnesis
+        varchar icd10_code
+        text diagnosis_notes
+        text treatment_plan
+    }
+    prescriptions {
+        uuid id PK
+        uuid tenant_id FK
+        uuid visit_id FK
+        uuid doctor_id FK
+        varchar status "ISSUED, DISPENSED"
+    }
+    prescription_items {
+        uuid id PK
+        uuid tenant_id FK
+        uuid prescription_id FK
+        varchar medicine_name
+        varchar dosage
+        varchar frequency
+        integer quantity
+    }
+```
+
+| Tabel | Unik | CHECK |
+|---|---|---|
+| visits | `(patient_id, clinic_id, visit_date)` | `status` |
+| queues | `visit_id`, `(clinic_id, queue_date, queue_number)` | `queue_number > 0` |
+| vital_signs | `visit_id` | sistolik 40–300, diastolik 20–200, suhu 30–45, berat >0–500, tinggi >0–300 |
+| diagnoses | `visit_id` | - |
+| prescriptions | `visit_id` | `status` |
+| prescription_items | - | `quantity > 0` |

@@ -3,6 +3,7 @@ package main
 import (
 	"GoLang/internal/auth"
 	"GoLang/internal/master"
+	"GoLang/internal/visit"
 	"GoLang/pkg/middleware"
 	"GoLang/pkg/response"
 	"GoLang/pkg/token"
@@ -16,6 +17,7 @@ import (
 // NewRouter membangun Gin engine dengan middleware standar dan rute /api/v1.
 func NewRouter(
 	masterSvc *master.Service,
+	visitSvc *visit.Service,
 	authSvc *auth.Service,
 	tokens *token.Manager,
 	dbPing func(ctx context.Context) error,
@@ -34,6 +36,7 @@ func NewRouter(
 	// Semua rute di bawah ini wajib memakai token.
 	protected := v1.Group("", middleware.RequireAuth(tokens))
 	master.NewHandler(masterSvc).RegisterRoutes(protected)
+	visit.NewHandler(visitSvc).RegisterRoutes(protected)
 
 	return r
 }
