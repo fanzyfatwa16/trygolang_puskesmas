@@ -2,6 +2,7 @@ package medical
 
 import (
 	"GoLang/internal/contract"
+	"GoLang/pkg/middleware"
 	"GoLang/pkg/testdb"
 	"context"
 	"errors"
@@ -32,7 +33,7 @@ func (f *fakeVisits) UpdateVisitStatus(_ context.Context, _, _ uuid.UUID, newSta
 
 func seedVisit(t *testing.T) (*gorm.DB, string, uuid.UUID) {
 	t.Helper()
-	db := testdb.Open(t, "001_init_master.sql", "002_seed_master.sql", "003_init_visit_medical.sql")
+	db := testdb.Open(t, "001_init_master.sql", "002_seed_master.sql", "003_init_visit_medical.sql", "007_init_audit_logs.sql")
 	visitID := uuid.New()
 	var doctorID uuid.UUID
 	if err := db.Raw(`INSERT INTO visits (id, tenant_id, patient_id, clinic_id, doctor_id, visit_date, status)
@@ -50,7 +51,7 @@ func TestDiagnosisRollbackAndRetry(t *testing.T) {
 	db, visitID, doctorID := seedVisit(t)
 	visits := &fakeVisits{state: contract.VisitState{Status: contract.StatusTTVDone, DoctorID: doctorID}, updateErr: contract.ErrUnavailable}
 	svc := NewService(NewGormRepository(db), visits)
-	ctx := context.Background()
+	ctx := middleware.WithIdentity(context.Background(), middleware.Identity{UserID: uuid.NewString(), Role: middleware.RoleDokter})
 	req := CreateDiagnosisRequest{DoctorID: doctorID.String(), Anamnesis: "demam", ICD10Code: "A09.9", DiagnosisNotes: "catatan"}
 	rx := CreatePrescriptionRequest{DoctorID: doctorID.String(), Items: []PrescriptionItemRequest{{MedicineName: "Oralit", Dosage: "1 sachet", Frequency: "3x sehari", Quantity: 6}}}
 

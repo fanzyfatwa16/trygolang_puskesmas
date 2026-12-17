@@ -1,6 +1,7 @@
 package visit
 
 import (
+	"GoLang/pkg/middleware"
 	"GoLang/pkg/testdb"
 	"context"
 	"errors"
@@ -15,7 +16,12 @@ import (
 
 func openTestDB(t *testing.T) *gorm.DB {
 	t.Helper()
-	return testdb.Open(t, "001_init_master.sql", "003_init_visit_medical.sql", "004_add_bpjs_active.sql")
+	return testdb.Open(t, "001_init_master.sql", "003_init_visit_medical.sql", "004_add_bpjs_active.sql", "007_init_audit_logs.sql")
+}
+
+// testCtx meniru context petugas yang sudah login, karena pendaftaran wajib punya pelaku untuk audit.
+func testCtx() context.Context {
+	return middleware.WithIdentity(context.Background(), middleware.Identity{UserID: uuid.NewString(), Role: middleware.RolePetugas})
 }
 
 // seedVisits menyiapkan poli, dokter, dan n pasien, lalu mengembalikan kunjungan siap daftar.
@@ -55,7 +61,7 @@ func registerAll(repo *GormRepository, visits []*Visit) ([]*Queue, []error) {
 		go func() {
 			defer wg.Done()
 			<-start
-			queues[i], errs[i] = repo.RegisterVisitWithQueue(context.Background(), v)
+			queues[i], errs[i] = repo.RegisterVisitWithQueue(testCtx(), v)
 		}()
 	}
 	close(start)

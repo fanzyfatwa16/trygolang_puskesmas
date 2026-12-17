@@ -42,6 +42,8 @@ func (f fakeUsers) FindByUsername(_ context.Context, username string) (*master.U
 	return nil, auth.ErrUserNotFound
 }
 
+func (fakeUsers) RecordLogin(context.Context, *master.User) error { return nil }
+
 type fakeTenants struct{}
 
 func (fakeTenants) FindByIDOrCode(_ context.Context, identifier string) (*master.Tenant, error) {
@@ -85,7 +87,7 @@ func newTestRouter(t *testing.T, dbPing func(context.Context) error) *gin.Engine
 	if err != nil {
 		t.Fatal(err)
 	}
-	return NewRouter(master.NewService(fakeTenants{}, nil, fakeClinics{}, nil), visit.NewService(nil, nil), medical.NewService(nil, nil), authSvc, tokens, dbPing)
+	return NewRouter(master.NewService(fakeTenants{}, nil, fakeClinics{}, nil), visit.NewService(nil, nil), medical.NewService(nil, nil), authSvc, nil, tokens, dbPing)
 }
 
 func do(r http.Handler, method, path, body string, headers map[string]string) *httptest.ResponseRecorder {
@@ -175,11 +177,18 @@ func TestTenantComesFromTokenNotHeader(t *testing.T) {
 			t.Fatal(err)
 		}
 
-		for _, spoofed := range []uuid.UUID{tenant01, tenant02} {
+		for _, header := range []uuid.UUID{tenant01, tenant02} {
 			w = do(r, http.MethodGet, "/api/v1/clinics", "", map[string]string{
 				"Authorization": "Bearer " + login.Data.AccessToken,
-				"X-Tenant-ID":   spoofed.String(),
+				"X-Tenant-ID":   header.String(),
 			})
+			// Header milik Puskesmas lain ditolak, bukan diabaikan.
+			if header != want {
+				if w.Code != http.StatusForbidden {
+					t.Fatalf("%s dengan X-Tenant-ID %s: status = %d, want 403", username, header, w.Code)
+				}
+				continue
+			}
 			var list struct {
 				Data []master.ClinicResponse `json:"data"`
 			}
@@ -212,13 +221,17 @@ func TestAllRoutesRequireTokenExceptPublic(t *testing.T) {
 
 // Memastikan password contoh yang didokumentasikan di file seed cocok dengan hash-nya.
 func TestSeedPasswordMatchesHash(t *testing.T) {
-	sql, err := os.ReadFile("../../migrations/002_seed_master.sql")
-	if err != nil {
-		t.Fatal(err)
+	var sql []byte
+	for _, file := range []string{"002_seed_master.sql", "006_seed_role_accounts.sql"} {
+		content, err := os.ReadFile("../../migrations/" + file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		sql = append(sql, content...)
 	}
 	hashes := regexp.MustCompile(`'(\$2a\$10\$[./A-Za-z0-9]{53})'`).FindAllSubmatch(sql, -1)
-	if len(hashes) != 4 {
-		t.Fatalf("jumlah hash valid = %d, want 4", len(hashes))
+	if len(hashes) != 10 {
+		t.Fatalf("jumlah hash valid = %d, want 10", len(hashes))
 	}
 	for _, h := range hashes {
 		if err := bcrypt.CompareHashAndPassword(h[1], []byte("Puskesmas123!")); err != nil {

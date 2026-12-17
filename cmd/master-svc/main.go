@@ -4,5 +4,5 @@ package main
 import "GoLang/internal/app"
 
 func main() {
-	app.Run("master-svc", "MASTER_SVC_PORT", "8081", app.MasterRouter)
+	app.Run(app.MasterService)
 }

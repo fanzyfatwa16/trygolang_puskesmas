@@ -51,6 +51,16 @@ func (h *Handler) CreatePrescription(c *gin.Context) {
 	response.Created(c, "resep berhasil diterbitkan", ToPrescriptionResponse(p, contract.StatusCompleted))
 }
 
+// GetPrescription menangani GET /api/v1/visits/:id/prescriptions.
+func (h *Handler) GetPrescription(c *gin.Context) {
+	p, err := h.svc.GetPrescription(c.Request.Context(), middleware.GetTenantID(c), c.Param("id"))
+	if err != nil {
+		handleServiceError(c, err)
+		return
+	}
+	response.OK(c, "data resep ditemukan", ToPrescriptionResponse(p, ""))
+}
+
 func handleServiceError(c *gin.Context, err error) {
 	switch {
 	case errors.Is(err, validator.ErrInvalidUUID),
@@ -62,6 +72,8 @@ func handleServiceError(c *gin.Context, err error) {
 		response.Error(c, http.StatusForbidden, "akses ditolak", err.Error())
 	case errors.Is(err, contract.ErrVisitNotFound):
 		response.Error(c, http.StatusNotFound, "data tidak ditemukan", contract.ErrVisitNotFound.Error())
+	case errors.Is(err, ErrPrescriptionNotFound):
+		response.Error(c, http.StatusNotFound, "data tidak ditemukan", ErrPrescriptionNotFound.Error())
 	case errors.Is(err, ErrVitalSignRequired),
 		errors.Is(err, ErrDiagnosisRequired),
 		errors.Is(err, ErrDiagnosisExists),

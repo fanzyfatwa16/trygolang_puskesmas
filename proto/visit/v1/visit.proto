@@ -1,0 +1,31 @@
+syntax = "proto3";
+
+package visit.v1;
+
+option go_package = "GoLang/internal/pb/visitv1;visitv1";
+
+// VisitService dijalankan visit-svc dan dipanggil medical-svc.
+service VisitService {
+  // GetVisitState menjawab status kunjungan dan dokter yang ditugaskan.
+  rpc GetVisitState(GetVisitStateRequest) returns (GetVisitStateResponse);
+  // UpdateVisitStatus memajukan status kunjungan sesuai urutan alur.
+  rpc UpdateVisitStatus(UpdateVisitStatusRequest) returns (UpdateVisitStatusResponse);
+}
+
+message GetVisitStateRequest {
+  string visit_id = 1;
+}
+
+message GetVisitStateResponse {
+  string status = 1;
+  string doctor_id = 2;
+}
+
+message UpdateVisitStatusRequest {
+  string visit_id = 1;
+  string status = 2;
+}
+
+message UpdateVisitStatusResponse {
+  string status = 1;
+}

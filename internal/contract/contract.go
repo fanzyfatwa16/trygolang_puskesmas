@@ -28,19 +28,14 @@ var (
 
 // RegistrationCheck adalah jawaban master-svc sebelum kunjungan didaftarkan.
 type RegistrationCheck struct {
-	PatientExists  bool   `json:"patient_exists"`
-	BPJSActive     bool   `json:"bpjs_active"`
-	NoBPJSMasked   string `json:"no_bpjs_masked"`
-	DoctorInClinic bool   `json:"doctor_in_clinic"`
+	PatientExists  bool
+	BPJSActive     bool
+	NoBPJSMasked   string
+	DoctorInClinic bool
 }
 
 // VisitState adalah status kunjungan dan dokter yang ditugaskan, dijawab oleh visit-svc.
 type VisitState struct {
-	Status   string    `json:"status"`
-	DoctorID uuid.UUID `json:"doctor_id"`
-}
-
-// UpdateVisitStatusRequest adalah body perubahan status kunjungan antar-service.
-type UpdateVisitStatusRequest struct {
-	Status string `json:"status" binding:"required"`
+	Status   string
+	DoctorID uuid.UUID
 }

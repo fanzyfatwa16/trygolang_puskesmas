@@ -5,12 +5,11 @@ import (
 	"GoLang/pkg/token"
 	"context"
 	"crypto/rand"
-	"crypto/sha256"
-	"crypto/subtle"
 	"encoding/hex"
 	"fmt"
 	"log"
 	"net/http"
+	"regexp"
 	"strings"
 	"time"
 
@@ -24,21 +23,22 @@ const (
 	ContextTenantID = "tenant_id"
 	// HeaderCorrelationID adalah header HTTP untuk meneruskan correlation ID.
 	HeaderCorrelationID = "X-Correlation-ID"
-	// HeaderTenantID adalah header untuk meneruskan tenant antar-service. Hanya dibaca di rute internal.
+	// HeaderTenantID bersifat opsional dan hanya dicocokkan dengan tenant di token.
 	HeaderTenantID = "X-Tenant-ID"
-	// HeaderInternalKey adalah header kunci rahasia antar-service.
-	HeaderInternalKey = "X-Internal-Service-Key"
 	// ContextUserID adalah key context Gin untuk ID pengguna yang sudah login.
 	ContextUserID = "user_id"
 	// ContextRole adalah key context Gin untuk role pengguna yang sudah login.
 	ContextRole = "role"
 )
 
+// correlationFormat membatasi ID dari client agar aman ditulis ke log dan diteruskan lewat gRPC.
+var correlationFormat = regexp.MustCompile(`^[A-Za-z0-9._-]{1,64}$`)
+
 // CorrelationID memastikan setiap request memiliki X-Correlation-ID di header dan context.
 func CorrelationID() gin.HandlerFunc {
 	return func(c *gin.Context) {
 		id := strings.TrimSpace(c.GetHeader(HeaderCorrelationID))
-		if id == "" {
+		if !correlationFormat.MatchString(id) {
 			id = generateCorrelationID()
 		}
 		c.Set(ContextCorrelationID, id)
@@ -50,7 +50,8 @@ func CorrelationID() gin.HandlerFunc {
 }
 
 // RequireAuth menolak request tanpa Bearer token yang valid. Tenant, pengguna, dan role
-// hanya diambil dari token terverifikasi, bukan dari header kiriman client.
+// hanya diambil dari token terverifikasi. X-Tenant-ID boleh dikirim, tetapi harus sama dengan
+// tenant di token; jika berbeda ditolak 403 (mitigasi API1:2023 BOLA lintas Puskesmas).
 func RequireAuth(tokens *token.Manager) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		scheme, raw, _ := strings.Cut(c.GetHeader("Authorization"), " ")
@@ -61,25 +62,16 @@ func RequireAuth(tokens *token.Manager) gin.HandlerFunc {
 			c.Abort()
 			return
 		}
-		c.Set(ContextTenantID, claims.TenantID)
-		c.Set(ContextUserID, claims.Subject)
-		c.Set(ContextRole, claims.Role)
-		c.Next()
-	}
-}
-
-// RequireInternalKey menjaga rute /internal: hanya service lain yang memegang kunci yang boleh masuk.
-// Setelah kunci terbukti benar, barulah X-Tenant-ID dipercaya.
-func RequireInternalKey(key string) gin.HandlerFunc {
-	want := sha256.Sum256([]byte(key))
-	return func(c *gin.Context) {
-		got := sha256.Sum256([]byte(c.GetHeader(HeaderInternalKey)))
-		if key == "" || subtle.ConstantTimeCompare(got[:], want[:]) != 1 {
-			response.Error(c, http.StatusUnauthorized, "akses internal ditolak", nil)
+		if h := strings.TrimSpace(c.GetHeader(HeaderTenantID)); h != "" && !strings.EqualFold(h, claims.TenantID) {
+			response.Error(c, http.StatusForbidden, "akses lintas Puskesmas ditolak", nil)
 			c.Abort()
 			return
 		}
-		c.Set(ContextTenantID, strings.TrimSpace(c.GetHeader(HeaderTenantID)))
+		c.Set(ContextTenantID, claims.TenantID)
+		c.Set(ContextUserID, claims.Subject)
+		c.Set(ContextRole, claims.Role)
+		// Disimpan juga di context request untuk audit trail dan diteruskan ke service lain.
+		c.Request = c.Request.WithContext(WithIdentity(c.Request.Context(), Identity{UserID: claims.Subject, Role: claims.Role}))
 		c.Next()
 	}
 }
@@ -132,6 +124,26 @@ type correlationKey struct{}
 // CorrelationIDFromContext mengambil correlation ID dari context request untuk diteruskan ke service lain.
 func CorrelationIDFromContext(ctx context.Context) string {
 	id, _ := ctx.Value(correlationKey{}).(string)
+	return id
+}
+
+// Identity adalah pengguna yang menjalankan request.
+type Identity struct {
+	UserID string
+	Role   string
+}
+
+// identityKey adalah key context Go (bukan Gin) untuk identitas pengguna.
+type identityKey struct{}
+
+// WithIdentity menyimpan identitas pengguna yang sudah terverifikasi ke context.
+func WithIdentity(ctx context.Context, id Identity) context.Context {
+	return context.WithValue(ctx, identityKey{}, id)
+}
+
+// IdentityFromContext mengambil identitas pengguna; kosong jika belum login.
+func IdentityFromContext(ctx context.Context) Identity {
+	id, _ := ctx.Value(identityKey{}).(Identity)
 	return id
 }
 

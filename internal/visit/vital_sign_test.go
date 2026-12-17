@@ -55,7 +55,7 @@ func TestVitalSignFlow(t *testing.T) {
 	db := openTestDB(t)
 	repo := NewGormRepository(db)
 	v := seedVisits(t, db, 1)[0]
-	if _, err := repo.RegisterVisitWithQueue(context.Background(), v); err != nil {
+	if _, err := repo.RegisterVisitWithQueue(testCtx(), v); err != nil {
 		t.Fatal(err)
 	}
 	svc := NewService(repo, fakeMaster{})
@@ -111,7 +111,7 @@ func TestConcurrentVitalSign(t *testing.T) {
 	db := openTestDB(t)
 	repo := NewGormRepository(db)
 	v := seedVisits(t, db, 1)[0]
-	if _, err := repo.RegisterVisitWithQueue(context.Background(), v); err != nil {
+	if _, err := repo.RegisterVisitWithQueue(testCtx(), v); err != nil {
 		t.Fatal(err)
 	}
 	errs := make([]error, 10)

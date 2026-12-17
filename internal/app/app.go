@@ -2,28 +2,34 @@
 package app
 
 import (
+	"GoLang/internal/audit"
 	"GoLang/internal/auth"
 	"GoLang/internal/client"
 	"GoLang/internal/master"
 	"GoLang/internal/medical"
+	"GoLang/internal/pb/masterv1"
+	"GoLang/internal/pb/visitv1"
 	"GoLang/internal/visit"
 	"GoLang/pkg/database"
+	"GoLang/pkg/grpcx"
 	"GoLang/pkg/middleware"
 	"GoLang/pkg/response"
 	"GoLang/pkg/token"
 	"context"
 	"log"
+	"net"
 	"net/http"
 	"os"
 	"time"
 
 	"github.com/gin-gonic/gin"
+	"google.golang.org/grpc"
 	"gorm.io/gorm"
 )
 
 const (
-	// AccessTokenTTL adalah masa berlaku token, kira-kira satu shift kerja.
-	AccessTokenTTL = 8 * time.Hour
+	// AccessTokenTTL adalah masa berlaku token. Dibuat singkat agar token yang bocor cepat tidak berlaku.
+	AccessTokenTTL = 2 * time.Hour
 	// minInternalKeyLength adalah panjang minimal kunci rahasia antar-service.
 	minInternalKeyLength = 32
 )
@@ -33,12 +39,29 @@ type Config struct {
 	DB          *gorm.DB
 	Tokens      *token.Manager
 	InternalKey string
-	MasterURL   string
-	VisitURL    string
+	MasterAddr  string // alamat gRPC master-svc
+	VisitAddr   string // alamat gRPC visit-svc
 }
 
+// Service menjelaskan satu program: rute HTTP untuk pengguna dan gRPC untuk service lain.
+type Service struct {
+	Name        string
+	PortEnv     string
+	DefaultPort string
+	HTTP        func(Config) (*gin.Engine, error)
+	GRPC        func(Config) *grpc.Server // nil jika tidak dipanggil service lain
+	GRPCAddr    func(Config) string
+}
+
+// Service yang tersedia.
+var (
+	MasterService  = Service{"master-svc", "MASTER_SVC_PORT", "8081", MasterRouter, MasterGRPC, func(c Config) string { return c.MasterAddr }}
+	VisitService   = Service{"visit-svc", "VISIT_SVC_PORT", "8082", VisitRouter, VisitGRPC, func(c Config) string { return c.VisitAddr }}
+	MedicalService = Service{Name: "medical-svc", PortEnv: "MEDICAL_SVC_PORT", DefaultPort: "8083", HTTP: MedicalRouter}
+)
+
 // Run memuat konfigurasi dari environment lalu menjalankan satu service.
-func Run(service, portEnv, defaultPort string, build func(Config) (*gin.Engine, error)) {
+func Run(s Service) {
 	db, err := database.ConnectPostgresFromEnv()
 	if err != nil {
 		log.Fatalf("koneksi PostgreSQL gagal: %v", err)
@@ -55,25 +78,40 @@ func Run(service, portEnv, defaultPort string, build func(Config) (*gin.Engine, 
 		log.Fatalf("INTERNAL_SERVICE_KEY di .env wajib diisi minimal %d karakter acak", minInternalKeyLength)
 	}
 
-	router, err := build(Config{
+	cfg := Config{
 		DB:          db,
 		Tokens:      tokens,
 		InternalKey: key,
-		MasterURL:   envOr("MASTER_SERVICE_URL", "http://localhost:8081"),
-		VisitURL:    envOr("VISIT_SERVICE_URL", "http://localhost:8082"),
-	})
+		MasterAddr:  envOr("MASTER_GRPC_ADDR", "localhost:9081"),
+		VisitAddr:   envOr("VISIT_GRPC_ADDR", "localhost:9082"),
+	}
+	router, err := s.HTTP(cfg)
 	if err != nil {
-		log.Fatalf("gagal menyiapkan %s: %v", service, err)
+		log.Fatalf("gagal menyiapkan %s: %v", s.Name, err)
 	}
 
-	port := envOr(portEnv, defaultPort)
-	log.Printf("%s listening on :%s", service, port)
+	if s.GRPC != nil {
+		addr := s.GRPCAddr(cfg)
+		listener, err := net.Listen("tcp", addr)
+		if err != nil {
+			log.Fatalf("gagal membuka gRPC %s di %s: %v", s.Name, addr, err)
+		}
+		log.Printf("%s gRPC listening on %s", s.Name, addr)
+		go func() {
+			if err := s.GRPC(cfg).Serve(listener); err != nil {
+				log.Fatalf("gagal menjalankan gRPC %s: %v", s.Name, err)
+			}
+		}()
+	}
+
+	port := envOr(s.PortEnv, s.DefaultPort)
+	log.Printf("%s listening on :%s", s.Name, port)
 	if err := router.Run(":" + port); err != nil {
-		log.Fatalf("gagal menjalankan %s: %v", service, err)
+		log.Fatalf("gagal menjalankan %s: %v", s.Name, err)
 	}
 }
 
-// MasterRouter merangkai master-svc: login, pasien, poli, dan dokter.
+// MasterRouter merangkai master-svc: login, pasien, poli, dokter, dan audit log.
 func MasterRouter(cfg Config) (*gin.Engine, error) {
 	authSvc, err := auth.NewService(auth.NewGormUserRepository(cfg.DB), cfg.Tokens)
 	if err != nil {
@@ -82,31 +120,50 @@ func MasterRouter(cfg Config) (*gin.Engine, error) {
 	r, v1 := NewEngine("master-svc", PingDB(cfg.DB))
 	auth.NewHandler(authSvc).RegisterRoutes(v1)
 
-	h := master.NewHandler(NewMasterService(cfg.DB))
-	h.RegisterRoutes(v1.Group("", middleware.RequireAuth(cfg.Tokens)))
-	h.RegisterInternalRoutes(r.Group("/internal/v1", middleware.RequireInternalKey(cfg.InternalKey)))
+	protected := v1.Group("", middleware.RequireAuth(cfg.Tokens))
+	master.NewHandler(NewMasterService(cfg.DB)).RegisterRoutes(protected)
+	audit.NewHandler(audit.NewRepository(cfg.DB)).RegisterRoutes(protected)
 	return r, nil
 }
 
 // VisitRouter merangkai visit-svc: kunjungan, antrean, dan TTV. Data master ditanyakan ke master-svc.
 func VisitRouter(cfg Config) (*gin.Engine, error) {
+	conn, err := grpcx.Dial(cfg.MasterAddr, cfg.InternalKey)
+	if err != nil {
+		return nil, err
+	}
 	r, v1 := NewEngine("visit-svc", PingDB(cfg.DB))
-	masterClient := client.NewMasterClient(cfg.MasterURL, cfg.InternalKey)
 
-	h := visit.NewHandler(visit.NewService(visit.NewGormRepository(cfg.DB), masterClient))
+	h := visit.NewHandler(visit.NewService(visit.NewGormRepository(cfg.DB), client.NewMasterClient(conn)))
 	h.RegisterRoutes(v1.Group("", middleware.RequireAuth(cfg.Tokens)))
-	h.RegisterInternalRoutes(r.Group("/internal/v1", middleware.RequireInternalKey(cfg.InternalKey)))
 	return r, nil
 }
 
 // MedicalRouter merangkai medical-svc: diagnosis dan resep. Status kunjungan ditanyakan ke visit-svc.
 func MedicalRouter(cfg Config) (*gin.Engine, error) {
+	conn, err := grpcx.Dial(cfg.VisitAddr, cfg.InternalKey)
+	if err != nil {
+		return nil, err
+	}
 	r, v1 := NewEngine("medical-svc", PingDB(cfg.DB))
-	visitClient := client.NewVisitClient(cfg.VisitURL, cfg.InternalKey)
 
-	h := medical.NewHandler(medical.NewService(medical.NewGormRepository(cfg.DB), visitClient))
+	h := medical.NewHandler(medical.NewService(medical.NewGormRepository(cfg.DB), client.NewVisitClient(conn)))
 	h.RegisterRoutes(v1.Group("", middleware.RequireAuth(cfg.Tokens)))
 	return r, nil
+}
+
+// MasterGRPC merangkai server gRPC master-svc.
+func MasterGRPC(cfg Config) *grpc.Server {
+	s := grpcx.NewServer(cfg.InternalKey, master.GRPCPolicy, os.Getenv("APP_ENV") != "production")
+	masterv1.RegisterMasterServiceServer(s, master.NewGRPCServer(NewMasterService(cfg.DB)))
+	return s
+}
+
+// VisitGRPC merangkai server gRPC visit-svc. Method-nya tidak membutuhkan data master.
+func VisitGRPC(cfg Config) *grpc.Server {
+	s := grpcx.NewServer(cfg.InternalKey, visit.GRPCPolicy, os.Getenv("APP_ENV") != "production")
+	visitv1.RegisterVisitServiceServer(s, visit.NewGRPCServer(visit.NewService(visit.NewGormRepository(cfg.DB), nil)))
+	return s
 }
 
 // NewMasterService merangkai service master beserta seluruh repository-nya.

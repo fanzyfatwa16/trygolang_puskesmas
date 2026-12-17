@@ -2,6 +2,7 @@ package main
 
 import (
 	"GoLang/internal/app"
+	"GoLang/internal/audit"
 	"GoLang/internal/auth"
 	"GoLang/internal/master"
 	"GoLang/internal/medical"
@@ -19,6 +20,7 @@ func NewRouter(
 	visitSvc *visit.Service,
 	medicalSvc *medical.Service,
 	authSvc *auth.Service,
+	auditRepo *audit.Repository,
 	tokens *token.Manager,
 	dbPing func(ctx context.Context) error,
 ) *gin.Engine {
@@ -32,6 +34,7 @@ func NewRouter(
 	master.NewHandler(masterSvc).RegisterRoutes(protected)
 	visit.NewHandler(visitSvc).RegisterRoutes(protected)
 	medical.NewHandler(medicalSvc).RegisterRoutes(protected)
+	audit.NewHandler(auditRepo).RegisterRoutes(protected)
 
 	return r
 }

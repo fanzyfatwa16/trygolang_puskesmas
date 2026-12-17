@@ -115,6 +115,19 @@ func (s *Service) GetVisit(ctx context.Context, rawTenant, rawVisitID string) (*
 	return detail, nil
 }
 
+// ListVisits mengambil daftar kunjungan pada tenant aktif.
+func (s *Service) ListVisits(ctx context.Context, rawTenant string, page, limit int) ([]VisitDetail, int64, error) {
+	tenantID, err := validator.ValidateUUID(rawTenant)
+	if err != nil {
+		return nil, 0, fmt.Errorf("gagal validasi tenant: %w", err)
+	}
+	list, total, err := s.repo.List(ctx, tenantID, page, limit)
+	if err != nil {
+		return nil, 0, fmt.Errorf("gagal mengambil daftar kunjungan: %w", err)
+	}
+	return list, total, nil
+}
+
 func parseVisitScope(rawTenant, rawVisitID string) (tenantID, visitID uuid.UUID, err error) {
 	if tenantID, err = validator.ValidateUUID(rawTenant); err != nil {
 		return uuid.Nil, uuid.Nil, fmt.Errorf("gagal validasi tenant: %w", err)

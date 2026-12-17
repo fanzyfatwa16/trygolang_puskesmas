@@ -66,6 +66,31 @@ func (h *Handler) GetVisit(c *gin.Context) {
 	response.OK(c, "data kunjungan ditemukan", ToVisitDetailResponse(detail))
 }
 
+// ListVisits menangani GET /api/v1/visits?page=1&limit=10.
+func (h *Handler) ListVisits(c *gin.Context) {
+	page, limit, err := validator.ParsePagination(c.Query("page"), c.Query("limit"))
+	if err != nil {
+		response.Error(c, http.StatusBadRequest, "parameter pagination tidak valid", err.Error())
+		return
+	}
+	list, total, err := h.svc.ListVisits(c.Request.Context(), middleware.GetTenantID(c), page, limit)
+	if err != nil {
+		handleServiceError(c, err)
+		return
+	}
+
+	items := make([]VisitResponse, 0, len(list))
+	for i := range list {
+		items = append(items, ToVisitResponse(&list[i].Visit, &list[i].Queue))
+	}
+	response.Paginated(c, "daftar kunjungan berhasil diambil", items, response.PaginationMeta{
+		Page:       page,
+		Limit:      limit,
+		Total:      int(total),
+		TotalPages: (int(total) + limit - 1) / limit,
+	})
+}
+
 func handleServiceError(c *gin.Context, err error) {
 	switch {
 	case errors.Is(err, validator.ErrInvalidUUID),

@@ -14,6 +14,9 @@ services:
       - ./migrations/002_seed_master.sql:/docker-entrypoint-initdb.d/002_seed_master.sql:ro
       - ./migrations/003_init_visit_medical.sql:/docker-entrypoint-initdb.d/003_init_visit_medical.sql:ro
       - ./migrations/004_add_bpjs_active.sql:/docker-entrypoint-initdb.d/004_add_bpjs_active.sql:ro
+      - ./migrations/005_add_apoteker_role.sql:/docker-entrypoint-initdb.d/005_add_apoteker_role.sql:ro
+      - ./migrations/006_seed_role_accounts.sql:/docker-entrypoint-initdb.d/006_seed_role_accounts.sql:ro
+      - ./migrations/007_init_audit_logs.sql:/docker-entrypoint-initdb.d/007_init_audit_logs.sql:ro
     healthcheck:
       test: [ "CMD-SHELL", "pg_isready -U ${DB_USER:-postgres} -d ${DB_NAME:-puskesmas}" ]
       interval: 5s

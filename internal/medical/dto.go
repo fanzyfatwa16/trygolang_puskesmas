@@ -39,11 +39,11 @@ type PrescriptionItemRequest struct {
 	Quantity     int    `json:"quantity"`
 }
 
-// PrescriptionResponse adalah DTO output resep beserta status kunjungan terbaru.
+// PrescriptionResponse adalah DTO output resep. VisitStatus hanya diisi saat resep baru diterbitkan.
 type PrescriptionResponse struct {
 	ID          string                     `json:"id"`
 	VisitID     string                     `json:"visit_id"`
-	VisitStatus string                     `json:"visit_status"`
+	VisitStatus string                     `json:"visit_status,omitempty"`
 	DoctorID    string                     `json:"doctor_id"`
 	Status      string                     `json:"status"`
 	Items       []PrescriptionItemResponse `json:"items"`

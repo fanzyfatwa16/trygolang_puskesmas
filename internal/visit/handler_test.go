@@ -64,7 +64,15 @@ func send(svc *Service, tenantID uuid.UUID, body string) *httptest.ResponseRecor
 func sendTo(svc *Service, tenantID uuid.UUID, method, path, body string) *httptest.ResponseRecorder {
 	gin.SetMode(gin.TestMode)
 	r := gin.New()
-	r.Use(func(c *gin.Context) { c.Set(middleware.ContextTenantID, tenantID.String()) })
+	// Pengganti RequireAuth khusus test: role disesuaikan dengan rute yang diuji.
+	role := middleware.RolePetugas
+	if strings.HasSuffix(path, "/vital-signs") {
+		role = middleware.RolePerawat
+	}
+	r.Use(func(c *gin.Context) {
+		c.Set(middleware.ContextTenantID, tenantID.String())
+		c.Set(middleware.ContextRole, role)
+	})
 	NewHandler(svc).RegisterRoutes(r.Group("/api/v1"))
 	w := httptest.NewRecorder()
 	r.ServeHTTP(w, httptest.NewRequest(method, path, strings.NewReader(body)))

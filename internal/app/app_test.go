@@ -7,6 +7,7 @@ import (
 	"GoLang/pkg/token"
 	"encoding/json"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -15,50 +16,62 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
+	"github.com/google/uuid"
+	"google.golang.org/grpc"
 	"gorm.io/gorm"
+)
+
+const (
+	tenantMenteng = "11111111-1111-1111-1111-111111111111"
+	tenantGambir  = "22222222-2222-2222-2222-222222222222"
 )
 
 const testKey = "kunci-internal-khusus-test-1234567890"
 
 type services struct {
-	t                      *testing.T
-	db                     *gorm.DB
-	master, visit, medical *httptest.Server
-	mu                     sync.Mutex
-	internalCalls          []http.Header // header yang diterima rute /internal
+	t                             *testing.T
+	db                            *gorm.DB
+	tokens                        *token.Manager
+	master, visit, medical        *httptest.Server
+	stopMasterGRPC, stopVisitGRPC func()
+	cfg                           Config
 }
 
 // startServices menjalankan ketiga service pada port sementara dengan database sementara.
 func startServices(t *testing.T) *services {
 	t.Helper()
 	gin.SetMode(gin.TestMode)
-	s := &services{t: t, db: testdb.Open(t, "001_init_master.sql", "002_seed_master.sql", "003_init_visit_medical.sql", "004_add_bpjs_active.sql")}
+	s := &services{t: t, db: testdb.Open(t, "001_init_master.sql", "002_seed_master.sql", "003_init_visit_medical.sql", "004_add_bpjs_active.sql", "005_add_apoteker_role.sql", "006_seed_role_accounts.sql", "007_init_audit_logs.sql")}
 	tokens, err := token.NewManager(strings.Repeat("s", token.MinSecretLength), time.Hour)
 	if err != nil {
 		t.Fatal(err)
 	}
+	s.tokens = tokens
 	cfg := Config{DB: s.db, Tokens: tokens, InternalKey: testKey}
+	serve := func(srv *grpc.Server) (addr string, stop func()) {
+		l, err := net.Listen("tcp", "localhost:0")
+		if err != nil {
+			t.Fatal(err)
+		}
+		go func() { _ = srv.Serve(l) }()
+		t.Cleanup(srv.Stop)
+		return l.Addr().String(), srv.Stop
+	}
 	start := func(build func(Config) (*gin.Engine, error)) *httptest.Server {
 		router, err := build(cfg)
 		if err != nil {
 			t.Fatal(err)
 		}
-		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			if strings.HasPrefix(r.URL.Path, "/internal/") {
-				s.mu.Lock()
-				s.internalCalls = append(s.internalCalls, r.Header.Clone())
-				s.mu.Unlock()
-			}
-			router.ServeHTTP(w, r)
-		}))
+		srv := httptest.NewServer(router)
 		t.Cleanup(srv.Close)
 		return srv
 	}
 	s.master = start(MasterRouter)
-	cfg.MasterURL = s.master.URL
+	cfg.MasterAddr, s.stopMasterGRPC = serve(MasterGRPC(cfg))
 	s.visit = start(VisitRouter)
-	cfg.VisitURL = s.visit.URL
+	cfg.VisitAddr, s.stopVisitGRPC = serve(VisitGRPC(cfg))
 	s.medical = start(MedicalRouter)
+	s.cfg = cfg
 	return s
 }
 
@@ -97,6 +110,16 @@ func (s *services) login(username string) map[string]string {
 		s.t.Fatalf("login %s status = %d", username, status)
 	}
 	return map[string]string{"Authorization": "Bearer " + login.AccessToken}
+}
+
+// as membuat token untuk kombinasi tenant dan role yang tidak punya akun contoh.
+func (s *services) as(tenantID, role string) map[string]string {
+	s.t.Helper()
+	raw, _, err := s.tokens.Issue(uuid.New(), uuid.MustParse(tenantID), role)
+	if err != nil {
+		s.t.Fatal(err)
+	}
+	return map[string]string{"Authorization": "Bearer " + raw}
 }
 
 func (s *services) want(name string, want int, method, url, body string, headers map[string]string) map[string]any {
@@ -145,20 +168,17 @@ const goodItems = `[{"medicine_name":"Paracetamol","dosage":"500 mg","frequency"
 func TestThreeServicesFullFlow(t *testing.T) {
 	s := startServices(t)
 	menteng, gambir := s.login("admin_menteng"), s.login("admin_gambir")
+	perawat, dokter, apoteker := s.login("perawat_menteng"), s.login("dokter_menteng"), s.login("apoteker_menteng")
+	dokterGambir := s.as(tenantGambir, middleware.RoleDokter)
 	doctors, patients := s.list("/api/v1/doctors", menteng), s.list("/api/v1/patients", menteng)
 	doctor, otherDoctor := doctors[0], doctors[1]
 	visits := s.visit.URL + "/api/v1/visits"
 
-	// Pendaftaran: visit-svc bertanya ke master-svc, tenant dan correlation ID ikut diteruskan.
-	headers := map[string]string{"Authorization": menteng["Authorization"], "X-Correlation-ID": "uji-123", "X-Tenant-ID": "palsu"}
+	// Pendaftaran: visit-svc bertanya ke master-svc lewat gRPC.
+	headers := map[string]string{"Authorization": menteng["Authorization"], "X-Correlation-ID": "uji-123", "X-Tenant-ID": tenantMenteng}
 	v := s.want("daftar", 201, http.MethodPost, visits, registerBody(patients[0], doctor), headers)
-	if v["queue_code"] != "A-001" || len(s.internalCalls) != 1 {
-		t.Fatalf("kunjungan = %v, panggilan internal = %d", v, len(s.internalCalls))
-	}
-	got := s.internalCalls[0]
-	if got.Get(middleware.HeaderCorrelationID) != "uji-123" || got.Get(middleware.HeaderInternalKey) != testKey ||
-		got.Get(middleware.HeaderTenantID) != "11111111-1111-1111-1111-111111111111" {
-		t.Fatal("header antar-service tidak diteruskan dengan benar")
+	if v["queue_code"] != "A-001" {
+		t.Fatalf("kunjungan = %v", v)
 	}
 	s.want("daftar ganda", 409, http.MethodPost, visits, registerBody(patients[0], doctor), menteng)
 	s.want("pasien puskesmas lain", 404, http.MethodPost, visits, registerBody(patients[1], doctor), gambir)
@@ -171,13 +191,13 @@ func TestThreeServicesFullFlow(t *testing.T) {
 		return s.want(name, want, http.MethodPost, medicalURL+path, body, h)
 	}
 
-	post("diagnosis sebelum TTV", 409, "/diagnoses", diagnosisBody(doctor.ID), menteng)
-	s.want("TTV", 201, http.MethodPost, visitURL+"/vital-signs", ttvBody, menteng)
-	post("resep sebelum diagnosis", 409, "/prescriptions", prescriptionBody(doctor.ID, goodItems), menteng)
-	post("bukan dokter pemeriksa", 403, "/diagnoses", diagnosisBody(otherDoctor.ID), menteng)
-	post("diagnosis puskesmas lain", 404, "/diagnoses", diagnosisBody(doctor.ID), gambir)
-	post("ICD-10 salah", 400, "/diagnoses", strings.Replace(diagnosisBody(doctor.ID), "j00", "flu", 1), menteng)
-	post("diagnosis kosong", 400, "/diagnoses", `{}`, menteng)
+	post("diagnosis sebelum TTV", 409, "/diagnoses", diagnosisBody(doctor.ID), dokter)
+	s.want("TTV", 201, http.MethodPost, visitURL+"/vital-signs", ttvBody, perawat)
+	post("resep sebelum diagnosis", 409, "/prescriptions", prescriptionBody(doctor.ID, goodItems), dokter)
+	post("bukan dokter pemeriksa", 403, "/diagnoses", diagnosisBody(otherDoctor.ID), dokter)
+	post("diagnosis puskesmas lain", 404, "/diagnoses", diagnosisBody(doctor.ID), dokterGambir)
+	post("ICD-10 salah", 400, "/diagnoses", strings.Replace(diagnosisBody(doctor.ID), "j00", "flu", 1), dokter)
+	post("diagnosis kosong", 400, "/diagnoses", `{}`, dokter)
 	post("tanpa token", 401, "/diagnoses", diagnosisBody(doctor.ID), nil)
 
 	// Sepuluh klik bersamaan: hanya satu diagnosis yang tersimpan.
@@ -187,7 +207,7 @@ func TestThreeServicesFullFlow(t *testing.T) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			results[i], _ = s.call(http.MethodPost, medicalURL+"/diagnoses", diagnosisBody(doctor.ID), menteng)
+			results[i], _ = s.call(http.MethodPost, medicalURL+"/diagnoses", diagnosisBody(doctor.ID), dokter)
 		}()
 	}
 	wg.Wait()
@@ -202,15 +222,23 @@ func TestThreeServicesFullFlow(t *testing.T) {
 		t.Fatalf("status = %v, want EXAMINED", d["status"])
 	}
 
-	post("resep kosong", 400, "/prescriptions", prescriptionBody(doctor.ID, `[]`), menteng)
-	post("resep tanpa items", 400, "/prescriptions", `{"doctor_id":"`+doctor.ID+`"}`, menteng)
-	post("quantity 0", 400, "/prescriptions", prescriptionBody(doctor.ID, strings.Replace(goodItems, "10}", "0}", 1)), menteng)
-	p := post("resep", 201, "/prescriptions", prescriptionBody(doctor.ID, goodItems), menteng)
+	post("resep kosong", 400, "/prescriptions", prescriptionBody(doctor.ID, `[]`), dokter)
+	post("resep tanpa items", 400, "/prescriptions", `{"doctor_id":"`+doctor.ID+`"}`, dokter)
+	post("quantity 0", 400, "/prescriptions", prescriptionBody(doctor.ID, strings.Replace(goodItems, "10}", "0}", 1)), dokter)
+	p := post("resep", 201, "/prescriptions", prescriptionBody(doctor.ID, goodItems), dokter)
 	if p["visit_status"] != contract.StatusCompleted || len(p["items"].([]any)) != 1 {
 		t.Fatalf("resep = %v", p)
 	}
-	post("resep ganda", 409, "/prescriptions", prescriptionBody(doctor.ID, goodItems), menteng)
-	post("diagnosis setelah selesai", 409, "/diagnoses", diagnosisBody(doctor.ID), menteng)
+	read := func(name string, want int, h map[string]string) map[string]any {
+		t.Helper()
+		return s.want(name, want, http.MethodGet, medicalURL+"/prescriptions", "", h)
+	}
+	if got := read("apoteker baca resep", 200, apoteker); len(got["items"].([]any)) != 1 {
+		t.Fatalf("resep = %v", got)
+	}
+	read("resep puskesmas lain", 404, dokterGambir)
+	post("resep ganda", 409, "/prescriptions", prescriptionBody(doctor.ID, goodItems), dokter)
+	post("diagnosis setelah selesai", 409, "/diagnoses", diagnosisBody(doctor.ID), dokter)
 	if d := s.want("status COMPLETED", 200, http.MethodGet, visitURL, "", menteng); d["status"] != contract.StatusCompleted {
 		t.Fatalf("status = %v, want COMPLETED", d["status"])
 	}
@@ -233,32 +261,23 @@ func TestInactiveBPJSIsRejected(t *testing.T) {
 	s.want("BPJS tidak aktif", 400, http.MethodPost, s.visit.URL+"/api/v1/visits", registerBody(patient, doctor), menteng)
 }
 
-func TestInternalRoutesRequireKey(t *testing.T) {
-	s := startServices(t)
-	menteng := s.login("admin_menteng")
-	for _, url := range []string{s.master.URL + "/internal/v1/master/validate", s.visit.URL + "/internal/v1/visits/" + "x" + "/state"} {
-		s.want("tanpa kunci", 401, http.MethodGet, url, "", nil)
-		s.want("token pengguna saja", 401, http.MethodGet, url, "", menteng)
-		s.want("kunci salah", 401, http.MethodGet, url, "", map[string]string{middleware.HeaderInternalKey: "salah"})
-		s.want("kunci benar, tenant kosong", 400, http.MethodGet, url, "", map[string]string{middleware.HeaderInternalKey: testKey})
-	}
-}
-
 // Satu service mati tidak menjatuhkan service lain dan tidak meninggalkan data setengah jadi.
 func TestServiceDown(t *testing.T) {
 	s := startServices(t)
-	menteng := s.login("admin_menteng")
+	menteng, dokter := s.login("admin_menteng"), s.login("dokter_menteng")
 	doctor, patients := s.list("/api/v1/doctors", menteng)[0], s.list("/api/v1/patients", menteng)
 	visits := s.visit.URL + "/api/v1/visits"
 	v := s.want("daftar", 201, http.MethodPost, visits, registerBody(patients[0], doctor), menteng)
 
 	s.master.Close()
+	s.stopMasterGRPC()
 	s.want("master mati", 503, http.MethodPost, visits, registerBody(patients[1], doctor), menteng)
 	s.want("visit tetap hidup", 200, http.MethodGet, visits+"/"+v["id"].(string), "", menteng)
-	s.want("TTV tetap bisa", 201, http.MethodPost, visits+"/"+v["id"].(string)+"/vital-signs", ttvBody, menteng)
+	s.want("TTV tetap bisa", 201, http.MethodPost, visits+"/"+v["id"].(string)+"/vital-signs", ttvBody, s.as(tenantMenteng, middleware.RolePerawat))
 
 	s.visit.Close()
-	s.want("visit mati", 503, http.MethodPost, s.medical.URL+"/api/v1/visits/"+v["id"].(string)+"/diagnoses", diagnosisBody(doctor.ID), menteng)
+	s.stopVisitGRPC()
+	s.want("visit mati", 503, http.MethodPost, s.medical.URL+"/api/v1/visits/"+v["id"].(string)+"/diagnoses", diagnosisBody(doctor.ID), dokter)
 	s.want("medical tetap hidup", 200, http.MethodGet, s.medical.URL+"/api/v1/health", "", nil)
 	var visitsCount, diagnoses int64
 	s.db.Table("visits").Count(&visitsCount)

@@ -2,7 +2,9 @@
 package auth
 
 import (
+	"GoLang/internal/audit"
 	"GoLang/internal/master"
+	"GoLang/pkg/middleware"
 	"GoLang/pkg/response"
 	"GoLang/pkg/token"
 	"context"
@@ -40,9 +42,10 @@ type LoginResponse struct {
 	TenantID    string `json:"tenant_id"`
 }
 
-// UserRepository mendefinisikan kontrak pencarian pengguna beserta tenant-nya.
+// UserRepository mendefinisikan kontrak pencarian pengguna beserta tenant-nya dan pencatatan login.
 type UserRepository interface {
 	FindByUsername(ctx context.Context, username string) (*master.User, error)
+	RecordLogin(ctx context.Context, user *master.User) error
 }
 
 // GormUserRepository adalah implementasi GORM PostgreSQL untuk UserRepository.
@@ -66,6 +69,15 @@ func (r *GormUserRepository) FindByUsername(ctx context.Context, username string
 		return nil, err
 	}
 	return &user, nil
+}
+
+// RecordLogin mencatat login berhasil ke audit trail. Pelakunya belum ada di context karena token baru dibuat.
+func (r *GormUserRepository) RecordLogin(ctx context.Context, user *master.User) error {
+	ctx = middleware.WithIdentity(ctx, middleware.Identity{UserID: user.ID.String(), Role: user.Role})
+	return audit.Record(ctx, r.db, audit.Entry{
+		TenantID: user.TenantID, Action: audit.ActionLogin, EntityType: "user", EntityID: user.ID,
+		Detail: map[string]any{"username": user.Username},
+	})
 }
 
 // Service mengelola logika login.
@@ -105,6 +117,10 @@ func (s *Service) Login(ctx context.Context, req LoginRequest) (*LoginResponse, 
 
 	accessToken, expiresAt, err := s.tokens.Issue(user.ID, user.TenantID, user.Role)
 	if err != nil {
+		return nil, err
+	}
+	// Token tidak diberikan jika login tidak bisa dicatat.
+	if err := s.users.RecordLogin(ctx, user); err != nil {
 		return nil, err
 	}
 	return &LoginResponse{

@@ -158,6 +158,23 @@ func (s *Service) CreatePrescription(ctx context.Context, rawTenant, rawVisitID 
 	return p, nil
 }
 
+// GetPrescription mengambil resep satu kunjungan pada tenant aktif.
+func (s *Service) GetPrescription(ctx context.Context, rawTenant, rawVisitID string) (*Prescription, error) {
+	tenantID, err := validator.ValidateUUID(rawTenant)
+	if err != nil {
+		return nil, fmt.Errorf("gagal validasi tenant: %w", err)
+	}
+	visitID, err := validator.ValidateUUID(rawVisitID)
+	if err != nil {
+		return nil, fmt.Errorf("gagal validasi ID kunjungan: %w", err)
+	}
+	p, err := s.repo.FindPrescription(ctx, tenantID, visitID)
+	if err != nil {
+		return nil, fmt.Errorf("gagal mengambil resep: %w", err)
+	}
+	return p, nil
+}
+
 // checkDoctor memastikan dokter adalah pemeriksa kunjungan, lalu mengembalikan status kunjungan.
 func (s *Service) checkDoctor(ctx context.Context, sc scope) (string, error) {
 	state, err := s.visits.GetVisitState(ctx, sc.tenantID, sc.visitID)

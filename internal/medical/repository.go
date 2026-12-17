@@ -1,6 +1,7 @@
 package medical
 
 import (
+	"GoLang/internal/audit"
 	"GoLang/internal/contract"
 	"context"
 	"errors"
@@ -19,6 +20,8 @@ var (
 	ErrDiagnosisExists = errors.New("diagnosis untuk kunjungan ini sudah diisi")
 	// ErrPrescriptionExists menandakan kunjungan sudah memiliki resep.
 	ErrPrescriptionExists = errors.New("resep untuk kunjungan ini sudah diterbitkan")
+	// ErrPrescriptionNotFound menandakan kunjungan belum punya resep pada tenant aktif.
+	ErrPrescriptionNotFound = errors.New("resep tidak ditemukan")
 	// ErrForbiddenDoctor menandakan dokter bukan pemeriksa kunjungan tersebut.
 	ErrForbiddenDoctor = errors.New("dokter bukan pemeriksa kunjungan ini")
 )
@@ -35,6 +38,7 @@ type VisitStateReader interface {
 type Repository interface {
 	CreateDiagnosis(ctx context.Context, d *Diagnosis, advance func() error) error
 	CreatePrescription(ctx context.Context, p *Prescription, advance func() error) error
+	FindPrescription(ctx context.Context, tenantID, visitID uuid.UUID) (*Prescription, error)
 }
 
 // GormRepository adalah implementasi GORM PostgreSQL untuk Repository.
@@ -52,6 +56,13 @@ func (r *GormRepository) CreateDiagnosis(ctx context.Context, d *Diagnosis, adva
 	return r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		if err := tx.Create(d).Error; err != nil {
 			return mapUnique(err, "uq_diagnoses_visit", ErrDiagnosisExists)
+		}
+		// Dicatat sebelum advance: jika audit gagal, status kunjungan di visit-svc belum berubah.
+		if err := audit.Record(ctx, tx, audit.Entry{
+			TenantID: d.TenantID, Action: audit.ActionCreateDiagnosis, EntityType: "diagnosis", EntityID: d.ID,
+			Detail: map[string]any{"visit_id": d.VisitID, "doctor_id": d.DoctorID},
+		}); err != nil {
+			return err
 		}
 		return advance()
 	})
@@ -72,8 +83,30 @@ func (r *GormRepository) CreatePrescription(ctx context.Context, p *Prescription
 		if err := tx.Create(p).Error; err != nil {
 			return mapUnique(err, "uq_prescriptions_visit", ErrPrescriptionExists)
 		}
+		if err := audit.Record(ctx, tx, audit.Entry{
+			TenantID: p.TenantID, Action: audit.ActionCreatePrescription, EntityType: "prescription", EntityID: p.ID,
+			Detail: map[string]any{"visit_id": p.VisitID, "doctor_id": p.DoctorID, "item_count": len(p.Items)},
+		}); err != nil {
+			return err
+		}
 		return advance()
 	})
+}
+
+// FindPrescription mengambil resep satu kunjungan beserta obatnya dalam ruang lingkup tenantID.
+func (r *GormRepository) FindPrescription(ctx context.Context, tenantID, visitID uuid.UUID) (*Prescription, error) {
+	var p Prescription
+	err := r.db.WithContext(ctx).
+		Preload("Items", "tenant_id = ?", tenantID).
+		Where("tenant_id = ? AND visit_id = ?", tenantID, visitID).
+		First(&p).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return nil, ErrPrescriptionNotFound
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &p, nil
 }
 
 func mapUnique(err error, constraint string, mapped error) error {

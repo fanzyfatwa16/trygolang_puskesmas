@@ -1,6 +1,7 @@
 package visit
 
 import (
+	"GoLang/internal/audit"
 	"GoLang/internal/contract"
 	"context"
 	"errors"
@@ -39,6 +40,7 @@ type Repository interface {
 	RegisterVisitWithQueue(ctx context.Context, v *Visit) (*Queue, error)
 	RecordVitalSign(ctx context.Context, ttv *VitalSign) (*VisitDetail, error)
 	FindDetail(ctx context.Context, tenantID, visitID uuid.UUID) (*VisitDetail, error)
+	List(ctx context.Context, tenantID uuid.UUID, page, limit int) ([]VisitDetail, int64, error)
 	UpdateStatus(ctx context.Context, tenantID, visitID uuid.UUID, from, to string) error
 }
 
@@ -97,6 +99,12 @@ func (r *GormRepository) RegisterVisitWithQueue(ctx context.Context, v *Visit) (
 		if err := tx.Create(q).Error; err != nil {
 			return err
 		}
+		if err := audit.Record(ctx, tx, audit.Entry{
+			TenantID: v.TenantID, Action: audit.ActionCreateVisit, EntityType: "visit", EntityID: v.ID,
+			Detail: map[string]any{"patient_id": v.PatientID, "clinic_id": v.ClinicID, "doctor_id": v.DoctorID, "queue_code": q.QueueCode},
+		}); err != nil {
+			return err
+		}
 		created = q
 		return nil
 	})
@@ -149,6 +157,46 @@ func (r *GormRepository) RecordVitalSign(ctx context.Context, ttv *VitalSign) (*
 // FindDetail mengambil kunjungan beserta antrean dan TTV dalam ruang lingkup tenantID.
 func (r *GormRepository) FindDetail(ctx context.Context, tenantID, visitID uuid.UUID) (*VisitDetail, error) {
 	return findDetail(r.db.WithContext(ctx), tenantID, visitID)
+}
+
+// List mengambil kunjungan tenant beserta antreannya, dari yang terbaru. TTV sengaja tidak dimuat:
+// data kesehatan hanya dibuka per kunjungan lewat FindDetail.
+func (r *GormRepository) List(ctx context.Context, tenantID uuid.UUID, page, limit int) ([]VisitDetail, int64, error) {
+	db := r.db.WithContext(ctx)
+	var total int64
+	if err := db.Model(&Visit{}).Where("tenant_id = ?", tenantID).Count(&total).Error; err != nil {
+		return nil, 0, err
+	}
+	var visits []Visit
+	if err := db.Where("tenant_id = ?", tenantID).
+		Order("visit_date DESC, created_at DESC, id").
+		Offset((page - 1) * limit).Limit(limit).
+		Find(&visits).Error; err != nil {
+		return nil, 0, err
+	}
+	if len(visits) == 0 {
+		return nil, total, nil
+	}
+
+	// Antrean diambil sekaligus, bukan satu query per kunjungan (N+1).
+	ids := make([]uuid.UUID, len(visits))
+	for i := range visits {
+		ids[i] = visits[i].ID
+	}
+	var queues []Queue
+	if err := db.Where("tenant_id = ? AND visit_id IN ?", tenantID, ids).Find(&queues).Error; err != nil {
+		return nil, 0, err
+	}
+	byVisit := make(map[uuid.UUID]Queue, len(queues))
+	for _, q := range queues {
+		byVisit[q.VisitID] = q
+	}
+
+	list := make([]VisitDetail, len(visits))
+	for i, v := range visits {
+		list[i] = VisitDetail{Visit: v, Queue: byVisit[v.ID]}
+	}
+	return list, total, nil
 }
 
 func findDetail(db *gorm.DB, tenantID, visitID uuid.UUID) (*VisitDetail, error) {

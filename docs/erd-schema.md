@@ -24,7 +24,7 @@ erDiagram
         varchar username UK
         varchar email UK
         text password_hash
-        varchar role "ADMIN, PETUGAS, PERAWAT, DOKTER"
+        varchar role "ADMIN, PETUGAS, PERAWAT, DOKTER, APOTEKER"
         boolean is_active
     }
     patients {
@@ -155,3 +155,18 @@ erDiagram
 | diagnoses | `visit_id` | - |
 | prescriptions | `visit_id` | `status` |
 | prescription_items | - | `quantity > 0` |
+
+## Audit trail
+
+`audit_logs` mencatat enam aksi: `LOGIN`, `CREATE_PATIENT`, `UPDATE_PATIENT`, `CREATE_VISIT`, `CREATE_DIAGNOSIS`, `CREATE_PRESCRIPTION`.
+
+| Kolom | Isi |
+|---|---|
+| `tenant_id` | Puskesmas tempat aksi terjadi |
+| `actor_id`, `actor_role` | Pengguna yang melakukan |
+| `action`, `entity_type`, `entity_id` | Aksi dan data yang terkena |
+| `detail` | Keterangan tambahan; NIK dan BPJS disamarkan, tanpa isi medis |
+| `correlation_id` | Penghubung ke log aplikasi |
+| `created_at` | Waktu kejadian |
+
+Tabel ini hanya bisa ditambah: trigger database menolak `UPDATE`, `DELETE`, dan `TRUNCATE`.

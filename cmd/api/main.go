@@ -2,6 +2,7 @@ package main
 
 import (
 	"GoLang/internal/app"
+	"GoLang/internal/audit"
 	"GoLang/internal/auth"
 	"GoLang/internal/medical"
 	"GoLang/internal/visit"
@@ -42,7 +43,7 @@ func main() {
 	visitSvc := visit.NewService(visit.NewGormRepository(db), masterSvc)
 	medicalSvc := medical.NewService(medical.NewGormRepository(db), visitSvc)
 
-	router := NewRouter(masterSvc, visitSvc, medicalSvc, authSvc, tokens, app.PingDB(db))
+	router := NewRouter(masterSvc, visitSvc, medicalSvc, authSvc, audit.NewRepository(db), tokens, app.PingDB(db))
 
 	log.Printf("puskesmas-api listening on :%s", port)
 	if err := router.Run(":" + port); err != nil {
