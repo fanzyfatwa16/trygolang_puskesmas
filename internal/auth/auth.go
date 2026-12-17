@@ -10,7 +10,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"log"
 	"net/http"
 	"strings"
 	"time"
@@ -160,7 +159,7 @@ func (h *Handler) Login(c *gin.Context) {
 		return
 	}
 	if err != nil {
-		log.Printf("[ERROR] login: %v", err)
+		middleware.LogError(c.Request.Context(), "http_error", err)
 		response.Error(c, http.StatusInternalServerError, "terjadi kesalahan pada server", nil)
 		return
 	}

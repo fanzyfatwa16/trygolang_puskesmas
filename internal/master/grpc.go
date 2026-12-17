@@ -6,7 +6,6 @@ import (
 	"GoLang/pkg/middleware"
 	"GoLang/pkg/validator"
 	"context"
-	"log"
 
 	"github.com/google/uuid"
 	"google.golang.org/grpc/codes"
@@ -44,7 +43,7 @@ func (g *GRPCServer) CheckRegistration(ctx context.Context, req *masterv1.CheckR
 	check, err := g.svc.CheckRegistration(ctx, grpcx.TenantID(ctx), ids[0], ids[1], ids[2])
 	if err != nil {
 		// Detail error hanya dicatat di log server.
-		log.Printf("[ERROR] gRPC CheckRegistration: %v", err)
+		middleware.LogError(ctx, "grpc_error", err)
 		return nil, status.Error(codes.Internal, "terjadi kesalahan pada server")
 	}
 	return &masterv1.CheckRegistrationResponse{

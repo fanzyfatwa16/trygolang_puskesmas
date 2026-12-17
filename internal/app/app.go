@@ -12,17 +12,18 @@ import (
 	"GoLang/internal/visit"
 	"GoLang/pkg/database"
 	"GoLang/pkg/grpcx"
+	"GoLang/pkg/logger"
 	"GoLang/pkg/middleware"
 	"GoLang/pkg/response"
 	"GoLang/pkg/token"
 	"context"
-	"log"
 	"net"
 	"net/http"
 	"os"
 	"time"
 
 	"github.com/gin-gonic/gin"
+	"go.uber.org/zap"
 	"google.golang.org/grpc"
 	"gorm.io/gorm"
 )
@@ -62,20 +63,19 @@ var (
 
 // Run memuat konfigurasi dari environment lalu menjalankan satu service.
 func Run(s Service) {
+	logger.Setup(s.Name)
 	db, err := database.ConnectPostgresFromEnv()
 	if err != nil {
-		log.Fatalf("koneksi PostgreSQL gagal: %v", err)
+		zap.L().Fatal("koneksi PostgreSQL gagal", zap.Error(err))
 	}
-	if os.Getenv("APP_ENV") == "production" {
-		gin.SetMode(gin.ReleaseMode)
-	}
+	gin.SetMode(gin.ReleaseMode) // mode debug Gin mencetak teks biasa, bukan JSON
 	tokens, err := token.NewManager(os.Getenv("JWT_SECRET"), AccessTokenTTL)
 	if err != nil {
-		log.Fatalf("konfigurasi autentikasi tidak valid: %v", err)
+		zap.L().Fatal("konfigurasi autentikasi tidak valid", zap.Error(err))
 	}
 	key := os.Getenv("INTERNAL_SERVICE_KEY")
 	if len(key) < minInternalKeyLength {
-		log.Fatalf("INTERNAL_SERVICE_KEY di .env wajib diisi minimal %d karakter acak", minInternalKeyLength)
+		zap.L().Fatal("INTERNAL_SERVICE_KEY di .env kosong atau terlalu pendek", zap.Int("panjang_minimal", minInternalKeyLength))
 	}
 
 	cfg := Config{
@@ -87,27 +87,27 @@ func Run(s Service) {
 	}
 	router, err := s.HTTP(cfg)
 	if err != nil {
-		log.Fatalf("gagal menyiapkan %s: %v", s.Name, err)
+		zap.L().Fatal("gagal menyiapkan service", zap.Error(err))
 	}
 
 	if s.GRPC != nil {
 		addr := s.GRPCAddr(cfg)
 		listener, err := net.Listen("tcp", addr)
 		if err != nil {
-			log.Fatalf("gagal membuka gRPC %s di %s: %v", s.Name, addr, err)
+			zap.L().Fatal("gagal membuka port gRPC", zap.String("address", addr), zap.Error(err))
 		}
-		log.Printf("%s gRPC listening on %s", s.Name, addr)
+		zap.L().Info("grpc_listening", zap.String("address", addr))
 		go func() {
 			if err := s.GRPC(cfg).Serve(listener); err != nil {
-				log.Fatalf("gagal menjalankan gRPC %s: %v", s.Name, err)
+				zap.L().Fatal("gagal menjalankan gRPC", zap.Error(err))
 			}
 		}()
 	}
 
 	port := envOr(s.PortEnv, s.DefaultPort)
-	log.Printf("%s listening on :%s", s.Name, port)
+	zap.L().Info("http_listening", zap.String("port", port))
 	if err := router.Run(":" + port); err != nil {
-		log.Fatalf("gagal menjalankan %s: %v", s.Name, err)
+		zap.L().Fatal("gagal menjalankan HTTP", zap.Error(err))
 	}
 }
 
@@ -179,9 +179,8 @@ func NewMasterService(db *gorm.DB) *master.Service {
 // NewEngine membuat Gin engine dengan middleware standar, group /api/v1, dan rute health.
 func NewEngine(service string, dbPing func(ctx context.Context) error) (*gin.Engine, *gin.RouterGroup) {
 	r := gin.New()
-	r.Use(gin.Recovery())
-	r.Use(middleware.CorrelationID())
-	r.Use(middleware.RequestLogger())
+	// Recovery dipasang paling dalam agar panic tetap tercatat sebagai 500 beserta correlation ID-nya.
+	r.Use(middleware.CorrelationID(), middleware.RequestLogger(), middleware.Recovery())
 
 	v1 := r.Group("/api/v1")
 	v1.GET("/health", healthCheck(service, dbPing))

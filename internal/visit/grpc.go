@@ -8,7 +8,6 @@ import (
 	"GoLang/pkg/validator"
 	"context"
 	"errors"
-	"log"
 
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
@@ -35,11 +34,11 @@ func NewGRPCServer(svc *Service) *GRPCServer {
 func (g *GRPCServer) GetVisitState(ctx context.Context, req *visitv1.GetVisitStateRequest) (*visitv1.GetVisitStateResponse, error) {
 	visitID, err := validator.ValidateUUID(req.GetVisitId())
 	if err != nil {
-		return nil, toStatus("GetVisitState", err)
+		return nil, toStatus(ctx, err)
 	}
 	state, err := g.svc.GetVisitState(ctx, grpcx.TenantID(ctx), visitID)
 	if err != nil {
-		return nil, toStatus("GetVisitState", err)
+		return nil, toStatus(ctx, err)
 	}
 	return &visitv1.GetVisitStateResponse{Status: state.Status, DoctorId: state.DoctorID.String()}, nil
 }
@@ -48,16 +47,16 @@ func (g *GRPCServer) GetVisitState(ctx context.Context, req *visitv1.GetVisitSta
 func (g *GRPCServer) UpdateVisitStatus(ctx context.Context, req *visitv1.UpdateVisitStatusRequest) (*visitv1.UpdateVisitStatusResponse, error) {
 	visitID, err := validator.ValidateUUID(req.GetVisitId())
 	if err != nil {
-		return nil, toStatus("UpdateVisitStatus", err)
+		return nil, toStatus(ctx, err)
 	}
 	if err := g.svc.UpdateVisitStatus(ctx, grpcx.TenantID(ctx), visitID, req.GetStatus()); err != nil {
-		return nil, toStatus("UpdateVisitStatus", err)
+		return nil, toStatus(ctx, err)
 	}
 	return &visitv1.UpdateVisitStatusResponse{Status: req.GetStatus()}, nil
 }
 
 // toStatus mengubah error bisnis menjadi kode gRPC, setara 400, 404, 409, dan 500 pada HTTP.
-func toStatus(method string, err error) error {
+func toStatus(ctx context.Context, err error) error {
 	switch {
 	case errors.Is(err, validator.ErrInvalidUUID):
 		return status.Error(codes.InvalidArgument, err.Error())
@@ -67,7 +66,7 @@ func toStatus(method string, err error) error {
 		return status.Error(codes.FailedPrecondition, contract.ErrInvalidTransition.Error())
 	default:
 		// Detail error hanya dicatat di log server.
-		log.Printf("[ERROR] gRPC %s: %v", method, err)
+		middleware.LogError(ctx, "grpc_error", err)
 		return status.Error(codes.Internal, "terjadi kesalahan pada server")
 	}
 }

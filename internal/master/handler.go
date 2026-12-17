@@ -6,7 +6,6 @@ import (
 	"GoLang/pkg/response"
 	"GoLang/pkg/validator"
 	"errors"
-	"log"
 	"net/http"
 
 	"github.com/gin-gonic/gin"
@@ -267,7 +266,7 @@ func handleServiceError(c *gin.Context, err error) {
 		response.Error(c, http.StatusNotFound, "data tidak ditemukan", err.Error())
 	default:
 		// Catat detail error di log server, namun jangan bocorkan pesan SQL/DB ke client (OWASP API8:2023).
-		log.Printf("[ERROR] %s %s: %v", c.Request.Method, c.Request.URL.Path, err)
+		middleware.LogError(c.Request.Context(), "http_error", err)
 		response.Error(c, http.StatusInternalServerError, "terjadi kesalahan pada server", nil)
 	}
 }

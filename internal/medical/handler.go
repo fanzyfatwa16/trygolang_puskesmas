@@ -7,7 +7,6 @@ import (
 	"GoLang/pkg/response"
 	"GoLang/pkg/validator"
 	"errors"
-	"log"
 	"net/http"
 
 	"github.com/gin-gonic/gin"
@@ -81,11 +80,11 @@ func handleServiceError(c *gin.Context, err error) {
 		errors.Is(err, contract.ErrInvalidTransition):
 		response.Error(c, http.StatusConflict, "konflik data", err.Error())
 	case errors.Is(err, contract.ErrUnavailable):
-		log.Printf("[ERROR] %s %s: %v", c.Request.Method, c.Request.URL.Path, err)
+		middleware.LogError(c.Request.Context(), "http_error", err)
 		response.Error(c, http.StatusServiceUnavailable, contract.ErrUnavailable.Error(), nil)
 	default:
 		// Detail error hanya dicatat di log server (OWASP API8:2023).
-		log.Printf("[ERROR] %s %s: %v", c.Request.Method, c.Request.URL.Path, err)
+		middleware.LogError(c.Request.Context(), "http_error", err)
 		response.Error(c, http.StatusInternalServerError, "terjadi kesalahan pada server", nil)
 	}
 }

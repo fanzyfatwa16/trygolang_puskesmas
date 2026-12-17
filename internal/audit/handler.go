@@ -5,7 +5,6 @@ import (
 	"GoLang/pkg/response"
 	"GoLang/pkg/validator"
 	"encoding/json"
-	"log"
 	"net/http"
 	"strings"
 	"time"
@@ -57,7 +56,7 @@ func (h *Handler) List(c *gin.Context) {
 	action := strings.ToUpper(strings.TrimSpace(c.Query("action")))
 	logs, total, err := h.repo.List(c.Request.Context(), tenantID, action, page, limit)
 	if err != nil {
-		log.Printf("[ERROR] %s %s: %v", c.Request.Method, c.Request.URL.Path, err)
+		middleware.LogError(c.Request.Context(), "http_error", err)
 		response.Error(c, http.StatusInternalServerError, "terjadi kesalahan pada server", nil)
 		return
 	}

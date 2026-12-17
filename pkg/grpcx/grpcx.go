@@ -7,12 +7,13 @@ import (
 	"context"
 	"crypto/sha256"
 	"crypto/subtle"
-	"log"
+	"fmt"
 	"runtime/debug"
 	"slices"
 	"time"
 
 	"github.com/google/uuid"
+	"go.uber.org/zap"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/backoff"
 	"google.golang.org/grpc/codes"
@@ -78,13 +79,28 @@ func authorize(key string, policy Policy) grpc.UnaryServerInterceptor {
 	}
 }
 
-// logging mencatat setiap panggilan tanpa isi request dan tanpa kunci.
+// logging mencatat setiap panggilan sebagai JSON, tanpa isi request dan tanpa kunci.
 func logging(ctx context.Context, req any, info *grpc.UnaryServerInfo, handler grpc.UnaryHandler) (any, error) {
 	start := time.Now()
+	correlationID := meta(ctx, MetaCorrelationID)
+	ctx = middleware.WithCorrelationID(ctx, correlationID)
 	resp, err := handler(ctx, req)
-	log.Printf("[gRPC] %s %s latency=%s tenant=%q role=%q correlation_id=%q",
-		status.Code(err), info.FullMethod, time.Since(start),
-		meta(ctx, MetaTenantID), meta(ctx, MetaUserRole), meta(ctx, MetaCorrelationID))
+	level := zap.InfoLevel
+	switch status.Code(err) {
+	case codes.OK:
+	case codes.Internal, codes.Unknown:
+		level = zap.ErrorLevel
+	default:
+		level = zap.WarnLevel
+	}
+	zap.L().Log(level, "grpc_request",
+		zap.String("method", info.FullMethod),
+		zap.String("code", status.Code(err).String()),
+		zap.Duration("latency", time.Since(start)),
+		zap.String("tenant_id", meta(ctx, MetaTenantID)),
+		zap.String("role", meta(ctx, MetaUserRole)),
+		zap.String("correlation_id", correlationID),
+	)
 	return resp, err
 }
 
@@ -92,7 +108,7 @@ func logging(ctx context.Context, req any, info *grpc.UnaryServerInfo, handler g
 func recovery(ctx context.Context, req any, info *grpc.UnaryServerInfo, handler grpc.UnaryHandler) (resp any, err error) {
 	defer func() {
 		if r := recover(); r != nil {
-			log.Printf("[ERROR] panic %s: %v\n%s", info.FullMethod, r, debug.Stack())
+			middleware.LogError(ctx, "panic", fmt.Errorf("%v", r), zap.ByteString("stack", debug.Stack()))
 			err = status.Error(codes.Internal, "terjadi kesalahan pada server")
 		}
 	}()

@@ -7,13 +7,15 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"fmt"
-	"log"
+	"io"
 	"net/http"
 	"regexp"
+	"runtime/debug"
 	"strings"
 	"time"
 
 	"github.com/gin-gonic/gin"
+	"go.uber.org/zap"
 )
 
 const (
@@ -44,7 +46,7 @@ func CorrelationID() gin.HandlerFunc {
 		c.Set(ContextCorrelationID, id)
 		c.Header(HeaderCorrelationID, id)
 		// Disimpan juga di context request agar bisa diteruskan ke service lain.
-		c.Request = c.Request.WithContext(context.WithValue(c.Request.Context(), correlationKey{}, id))
+		c.Request = c.Request.WithContext(WithCorrelationID(c.Request.Context(), id))
 		c.Next()
 	}
 }
@@ -76,26 +78,46 @@ func RequireAuth(tokens *token.Manager) gin.HandlerFunc {
 	}
 }
 
-// RequestLogger mencatat request HTTP tanpa query string agar data sensitif di URL tidak bocor.
+// RequestLogger mencatat setiap request sebagai JSON. Yang dicatat hanya path tanpa query string, dan
+// header maupun body tidak pernah ikut, agar token, password, dan data pasien tidak bocor ke log.
 func RequestLogger() gin.HandlerFunc {
 	return func(c *gin.Context) {
 		start := time.Now()
 		c.Next()
 
-		latency := time.Since(start)
 		status := c.Writer.Status()
-		method := c.Request.Method
-		path := c.Request.URL.Path
-
-		log.Printf("[HTTP] %d %s %s latency=%s tenant=%s correlation_id=%s",
-			status,
-			method,
-			path,
-			latency,
-			GetTenantID(c),
-			GetCorrelationID(c),
+		level := zap.InfoLevel
+		switch {
+		case status >= http.StatusInternalServerError:
+			level = zap.ErrorLevel
+		case status >= http.StatusBadRequest:
+			level = zap.WarnLevel
+		}
+		zap.L().Log(level, "http_request",
+			zap.String("method", c.Request.Method),
+			zap.String("path", c.Request.URL.Path),
+			zap.Int("status", status),
+			zap.Duration("latency", time.Since(start)),
+			zap.String("tenant_id", GetTenantID(c)),
+			zap.String("user_id", c.GetString(ContextUserID)),
+			zap.String("role", c.GetString(ContextRole)),
+			zap.String("correlation_id", GetCorrelationID(c)),
 		)
 	}
+}
+
+// Recovery mengubah panic menjadi 500 dan mencatat detailnya di log server saja.
+func Recovery() gin.HandlerFunc {
+	return gin.CustomRecoveryWithWriter(io.Discard, func(c *gin.Context, r any) {
+		LogError(c.Request.Context(), "panic", fmt.Errorf("%v", r), zap.ByteString("stack", debug.Stack()))
+		response.Error(c, http.StatusInternalServerError, "terjadi kesalahan pada server", nil)
+		c.Abort()
+	})
+}
+
+// LogError mencatat detail error beserta correlation ID agar bisa dicocokkan dengan request-nya.
+func LogError(ctx context.Context, msg string, err error, fields ...zap.Field) {
+	zap.L().Error(msg, append(fields, zap.Error(err), zap.String("correlation_id", CorrelationIDFromContext(ctx)))...)
 }
 
 // GetTenantID mengambil ID tenant dari context Gin.
@@ -120,6 +142,11 @@ func GetCorrelationID(c *gin.Context) string {
 
 // correlationKey adalah key context Go (bukan Gin) untuk correlation ID.
 type correlationKey struct{}
+
+// WithCorrelationID menyimpan correlation ID ke context.
+func WithCorrelationID(ctx context.Context, id string) context.Context {
+	return context.WithValue(ctx, correlationKey{}, id)
+}
 
 // CorrelationIDFromContext mengambil correlation ID dari context request untuk diteruskan ke service lain.
 func CorrelationIDFromContext(ctx context.Context) string {
