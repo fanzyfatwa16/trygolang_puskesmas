@@ -37,6 +37,9 @@ func Open(t *testing.T, migrations ...string) *gorm.DB {
 	admin := stdlib.OpenDB(*cfg)
 	t.Cleanup(func() { _ = admin.Close() })
 	if err := admin.Ping(); err != nil {
+		if os.Getenv("CI") != "" {
+			t.Fatal("PostgreSQL wajib aktif di CI") // jangan sampai test database terlewat diam-diam
+		}
 		t.Skip("PostgreSQL tidak aktif, test database dilewati")
 	}
 	schema := "test_tmp_" + strings.ReplaceAll(uuid.NewString(), "-", "")
