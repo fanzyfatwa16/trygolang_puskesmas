@@ -4,7 +4,7 @@
 
 .git
 .vscode
-docs
+docs/*.md
 migrations
 Dockerfile
 docker-compose.yml

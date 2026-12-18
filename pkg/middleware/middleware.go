@@ -181,3 +181,27 @@ func generateCorrelationID() string {
 	}
 	return hex.EncodeToString(buf)
 }
+
+// localOrigin hanya mencocokkan halaman yang dibuka dari komputer sendiri.
+var localOrigin = regexp.MustCompile(`^http://(localhost|127\.0\.0\.1):[0-9]{1,5}$`)
+
+// DevCORS mengizinkan Swagger UI di satu port (misalnya 8081) memanggil service di port lain
+// (8082, 8083). Hanya untuk development dan hanya untuk alamat localhost; jangan dipakai di production.
+func DevCORS() gin.HandlerFunc {
+	return func(c *gin.Context) {
+		if origin := c.GetHeader("Origin"); localOrigin.MatchString(origin) {
+			h := c.Writer.Header()
+			h.Set("Access-Control-Allow-Origin", origin)
+			h.Add("Vary", "Origin")
+			h.Set("Access-Control-Allow-Methods", "GET, POST, PUT, OPTIONS")
+			h.Set("Access-Control-Allow-Headers", "Authorization, Content-Type, X-Tenant-ID, X-Correlation-ID")
+			h.Set("Access-Control-Expose-Headers", HeaderCorrelationID)
+			h.Set("Access-Control-Max-Age", "600")
+			if c.Request.Method == http.MethodOptions {
+				c.AbortWithStatus(http.StatusNoContent)
+				return
+			}
+		}
+		c.Next()
+	}
+}
