@@ -64,12 +64,18 @@ jobs:
   docker:
     name: docker compose
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
       - name: Buat .env sementara dengan kunci acak
         run: printf 'JWT_SECRET=%s\nINTERNAL_SERVICE_KEY=%s\nMINIO_ACCESS_KEY=ci-minio\nMINIO_SECRET_KEY=%s\n' "$(openssl rand -hex 32)" "$(openssl rand -hex 32)" "$(openssl rand -hex 16)" > .env
-      - run: docker compose up -d --build --wait --wait-timeout 180
+      - name: Build dan nyalakan semua container
+        run: |
+          if ! docker compose up -d --build --wait --wait-timeout 300 > up.log 2>&1; then
+            cat up.log
+            echo "::error title=docker compose up::$(tail -c 1500 up.log | tr "\n" "|")"
+            exit 1
+          fi
       - name: Uji jalan semua service
         run: |
           set -eu

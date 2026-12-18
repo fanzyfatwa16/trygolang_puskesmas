@@ -50,9 +50,11 @@ services:
       timeout: 5s
       retries: 10
 
-  # Penyimpanan foto. Edisi gratis MinIO tidak lagi merilis image baru, jadi versinya dikunci ke rilis terakhir.
+  # Penyimpanan foto. Image-nya di-build dari docker/minio/Dockerfile karena MinIO tidak lagi menerbitkan image.
+  # Build pertama butuh beberapa menit.
   minio:
-    image: minio/minio:RELEASE.2025-09-07T16-13-09Z
+    build: docker/minio
+    image: puskesmas-minio:local
     container_name: puskesmas-minio
     command: [ "server", "/data", "--console-address", ":9001" ]
     environment:
@@ -64,7 +66,7 @@ services:
     volumes:
       - minio_data:/data
     healthcheck:
-      test: [ "CMD", "mc", "ready", "local" ]
+      test: [ "CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:9000/minio/health/live" ]
       interval: 5s
       timeout: 5s
       retries: 10
