@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"os"
 	"time"
+	// Data zona waktu ikut dibenamkan ke binary, karena image alpine tidak punya Asia/Jakarta.
+	_ "time/tzdata"
 
 	"github.com/joho/godotenv"
 	"go.uber.org/zap"
