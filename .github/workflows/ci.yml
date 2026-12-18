@@ -73,28 +73,46 @@ jobs:
       - name: Uji jalan ketiga service
         run: |
           set -eu
-          for port in 8081 8082 8083; do curl -fsS "http://localhost:$port/api/v1/health"; echo; done
+          fail() { echo "::error title=uji docker::$1"; exit 1; }
+
+          for port in 8081 8082 8083; do
+            curl -fsS "http://localhost:$port/api/v1/health" || fail "health port $port tidak menjawab"
+            echo
+          done
 
           # Container tidak boleh berjalan sebagai root
-          test "$(docker compose exec -T master-svc id -u)" = 10001
+          uid=$(docker compose exec -T master-svc id -u | tr -d '\r')
+          [ "$uid" = 10001 ] || fail "container berjalan sebagai uid $uid, harus 10001"
 
           login() {
-            curl -fsS http://localhost:8081/api/v1/auth/login \
-              -d "{\"username\":\"$1\",\"password\":\"Puskesmas123!\"}" | jq -r .data.access_token
+            curl -sS http://localhost:8081/api/v1/auth/login \
+              -d "{\"username\":\"$1\",\"password\":\"Puskesmas123!\"}" | jq -r '.data.access_token // empty'
           }
-          status() { curl -s -o /dev/null -w '%{http_code}' -H "Authorization: Bearer $1" "$2" -d "$3"; }
+          # expect NAMA STATUS_HARAPAN TOKEN URL BODY
+          expect() {
+            code=$(curl -s -o body.txt -w '%{http_code}' -H "Authorization: Bearer $3" "$4" -d "$5")
+            echo "$1: $code $(cat body.txt)"
+            [ "$code" = "$2" ] || fail "$1: status $code, harus $2. Respons: $(cat body.txt)"
+          }
+          loket=$(login loket_menteng); [ -n "$loket" ] || fail "login loket_menteng gagal"
+          dokter=$(login dokter_menteng); [ -n "$dokter" ] || fail "login dokter_menteng gagal"
           doctor=d1000001-0000-4000-8000-000000000001
 
           # visit-svc bertanya ke master-svc lewat gRPC: pasien yang tidak ada harus 404, bukan 503
-          code=$(status "$(login loket_menteng)" http://localhost:8082/api/v1/visits \
-            "{\"patient_id\":\"00000000-0000-4000-8000-000000000001\",\"clinic_id\":\"c1000001-0000-4000-8000-000000000001\",\"doctor_id\":\"$doctor\"}")
-          echo "visit -> master: $code"; test "$code" = 404
+          expect "visit ke master" 404 "$loket" http://localhost:8082/api/v1/visits \
+            "{\"patient_id\":\"00000000-0000-4000-8000-000000000001\",\"clinic_id\":\"c1000001-0000-4000-8000-000000000001\",\"doctor_id\":\"$doctor\"}"
 
           # medical-svc bertanya ke visit-svc lewat gRPC: kunjungan yang tidak ada harus 404, bukan 503
-          code=$(status "$(login dokter_menteng)" http://localhost:8083/api/v1/visits/00000000-0000-4000-8000-000000000002/diagnoses \
-            "{\"doctor_id\":\"$doctor\",\"anamnesis\":\"demam\",\"icd10_code\":\"J00\",\"diagnosis_notes\":\"uji\"}")
-          echo "medical -> visit: $code"; test "$code" = 404
-      - if: failure()
-        run: docker compose logs
+          expect "medical ke visit" 404 "$dokter" http://localhost:8083/api/v1/visits/00000000-0000-4000-8000-000000000002/diagnoses \
+            "{\"doctor_id\":\"$doctor\",\"anamnesis\":\"demam\",\"icd10_code\":\"J00\",\"diagnosis_notes\":\"uji\"}"
+
+      - name: Log container
+        if: failure()
+        run: |
+          docker compose ps -a
+          # Ringkasan log dikirim sebagai annotation supaya terlihat di halaman ringkasan run
+          for svc in postgres master-svc visit-svc medical-svc; do
+            echo "::error title=log $svc::$(docker compose logs --no-color --tail 6 $svc | cut -c1-300 | tr "\n" "|")"
+          done
       - if: always()
         run: docker compose down -v
