@@ -5,6 +5,7 @@
 #
 # Port hanya dibuka di 127.0.0.1, jadi tidak bisa diakses dari komputer lain di jaringan.
 # Port gRPC 9081/9082 dibuka untuk latihan di Postman; antar-container tetap lewat jaringan internal Docker.
+# MinIO: port 9000 untuk API (dipakai master-svc), 9001 untuk halaman web di http://localhost:9001.
 
 x-service: &service
   build: .
@@ -49,13 +50,41 @@ services:
       timeout: 5s
       retries: 10
 
+  # Penyimpanan foto. Edisi gratis MinIO tidak lagi merilis image baru, jadi versinya dikunci ke rilis terakhir.
+  minio:
+    image: minio/minio:RELEASE.2025-09-07T16-13-09Z
+    container_name: puskesmas-minio
+    command: [ "server", "/data", "--console-address", ":9001" ]
+    environment:
+      MINIO_ROOT_USER: ${MINIO_ACCESS_KEY:?MINIO_ACCESS_KEY wajib diisi di file .env}
+      MINIO_ROOT_PASSWORD: ${MINIO_SECRET_KEY:?MINIO_SECRET_KEY wajib diisi di file .env}
+    ports:
+      - "127.0.0.1:9000:9000"
+      - "127.0.0.1:9001:9001"
+    volumes:
+      - minio_data:/data
+    healthcheck:
+      test: [ "CMD", "mc", "ready", "local" ]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
   master-svc:
     <<: *service
     container_name: master-svc
     command: [ "master-svc" ]
+    depends_on:
+      postgres:
+        condition: service_healthy
+      minio:
+        condition: service_healthy
     environment:
       <<: *env
       MASTER_SVC_PORT: "8081"
+      MINIO_ENDPOINT: minio:9000
+      MINIO_ACCESS_KEY: ${MINIO_ACCESS_KEY:?MINIO_ACCESS_KEY wajib diisi di file .env}
+      MINIO_SECRET_KEY: ${MINIO_SECRET_KEY:?MINIO_SECRET_KEY wajib diisi di file .env}
+      MINIO_BUCKET: ${MINIO_BUCKET:-puskesmas}
     ports:
       - "127.0.0.1:8081:8081"
       - "127.0.0.1:9081:9081"
@@ -110,3 +139,4 @@ services:
 
 volumes:
   postgres_data:
+  minio_data:

@@ -3,6 +3,7 @@ package app
 import (
 	"GoLang/internal/contract"
 	"GoLang/pkg/middleware"
+	"GoLang/pkg/storage"
 	"GoLang/pkg/testdb"
 	"GoLang/pkg/token"
 	"encoding/json"
@@ -34,6 +35,7 @@ type services struct {
 	tokens                        *token.Manager
 	master, visit, medical        *httptest.Server
 	stopMasterGRPC, stopVisitGRPC func()
+	store                         *storage.Memory
 	cfg                           Config
 }
 
@@ -41,13 +43,14 @@ type services struct {
 func startServices(t *testing.T) *services {
 	t.Helper()
 	gin.SetMode(gin.TestMode)
-	s := &services{t: t, db: testdb.Open(t, "001_init_master.sql", "002_seed_master.sql", "003_init_visit_medical.sql", "004_add_bpjs_active.sql", "005_add_apoteker_role.sql", "006_seed_role_accounts.sql", "007_init_audit_logs.sql")}
+	s := &services{t: t, db: testdb.Open(t, "001_init_master.sql", "002_seed_master.sql", "003_init_visit_medical.sql", "004_add_bpjs_active.sql", "005_add_apoteker_role.sql", "006_seed_role_accounts.sql", "007_init_audit_logs.sql", "008_add_user_photo.sql")}
 	tokens, err := token.NewManager(strings.Repeat("s", token.MinSecretLength), time.Hour)
 	if err != nil {
 		t.Fatal(err)
 	}
 	s.tokens = tokens
-	cfg := Config{DB: s.db, Tokens: tokens, InternalKey: testKey}
+	s.store = storage.NewMemory()
+	cfg := Config{DB: s.db, Tokens: tokens, InternalKey: testKey, Storage: s.store}
 	serve := func(srv *grpc.Server) (addr string, stop func()) {
 		l, err := net.Listen("tcp", "localhost:0")
 		if err != nil {

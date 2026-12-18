@@ -23,6 +23,8 @@ const (
 	ActionCreateVisit        = "CREATE_VISIT"
 	ActionCreateDiagnosis    = "CREATE_DIAGNOSIS"
 	ActionCreatePrescription = "CREATE_PRESCRIPTION"
+	ActionCreateUser         = "CREATE_USER"
+	ActionUploadUserPhoto    = "UPLOAD_USER_PHOTO"
 )
 
 // ErrNoActor menandakan aksi dijalankan tanpa identitas pengguna, sehingga tidak boleh disimpan.

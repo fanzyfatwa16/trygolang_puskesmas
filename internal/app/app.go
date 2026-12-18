@@ -9,12 +9,14 @@ import (
 	"GoLang/internal/medical"
 	"GoLang/internal/pb/masterv1"
 	"GoLang/internal/pb/visitv1"
+	"GoLang/internal/user"
 	"GoLang/internal/visit"
 	"GoLang/pkg/database"
 	"GoLang/pkg/grpcx"
 	"GoLang/pkg/logger"
 	"GoLang/pkg/middleware"
 	"GoLang/pkg/response"
+	"GoLang/pkg/storage"
 	"GoLang/pkg/token"
 	"context"
 	"net"
@@ -40,8 +42,9 @@ type Config struct {
 	DB          *gorm.DB
 	Tokens      *token.Manager
 	InternalKey string
-	MasterAddr  string // alamat gRPC master-svc
-	VisitAddr   string // alamat gRPC visit-svc
+	MasterAddr  string          // alamat gRPC master-svc
+	VisitAddr   string          // alamat gRPC visit-svc
+	Storage     storage.Storage // penyimpanan foto (MinIO), nil jika belum dikonfigurasi
 }
 
 // Service menjelaskan satu program: rute HTTP untuk pengguna dan gRPC untuk service lain.
@@ -85,6 +88,14 @@ func Run(s Service) {
 		MasterAddr:  envOr("MASTER_GRPC_ADDR", "localhost:9081"),
 		VisitAddr:   envOr("VISIT_GRPC_ADDR", "localhost:9082"),
 	}
+	if s.Name == MasterService.Name {
+		if cfg.Storage, err = storage.FromEnv(); err != nil {
+			zap.L().Fatal("konfigurasi MinIO tidak valid", zap.Error(err))
+		}
+		if cfg.Storage == nil {
+			zap.L().Warn("MINIO_ENDPOINT kosong, fitur foto pengguna nonaktif")
+		}
+	}
 	router, err := s.HTTP(cfg)
 	if err != nil {
 		zap.L().Fatal("gagal menyiapkan service", zap.Error(err))
@@ -111,7 +122,7 @@ func Run(s Service) {
 	}
 }
 
-// MasterRouter merangkai master-svc: login, pasien, poli, dokter, dan audit log.
+// MasterRouter merangkai master-svc: login, akun dan foto, pasien, poli, dokter, dan audit log.
 func MasterRouter(cfg Config) (*gin.Engine, error) {
 	authSvc, err := auth.NewService(auth.NewGormUserRepository(cfg.DB), cfg.Tokens)
 	if err != nil {
@@ -122,6 +133,7 @@ func MasterRouter(cfg Config) (*gin.Engine, error) {
 
 	protected := v1.Group("", middleware.RequireAuth(cfg.Tokens))
 	master.NewHandler(NewMasterService(cfg.DB)).RegisterRoutes(protected)
+	user.NewHandler(user.NewService(user.NewRepository(cfg.DB), cfg.Storage)).RegisterRoutes(protected)
 	audit.NewHandler(audit.NewRepository(cfg.DB)).RegisterRoutes(protected)
 	return r, nil
 }
@@ -177,10 +189,15 @@ func NewMasterService(db *gorm.DB) *master.Service {
 }
 
 // NewEngine membuat Gin engine dengan middleware standar, group /api/v1, dan rute health.
+// Di luar production juga memasang Swagger UI (/swagger) dan CORS khusus localhost.
 func NewEngine(service string, dbPing func(ctx context.Context) error) (*gin.Engine, *gin.RouterGroup) {
 	r := gin.New()
 	// Recovery dipasang paling dalam agar panic tetap tercatat sebagai 500 beserta correlation ID-nya.
 	r.Use(middleware.CorrelationID(), middleware.RequestLogger(), middleware.Recovery())
+	if os.Getenv("APP_ENV") != "production" {
+		r.Use(middleware.DevCORS())
+		registerDocs(r)
+	}
 
 	v1 := r.Group("/api/v1")
 	v1.GET("/health", healthCheck(service, dbPing))

@@ -36,6 +36,12 @@ var rbacMatrix = map[string]string{
 	"POST /api/v1/visits/:id/diagnoses":        "DOKTER",
 	"POST /api/v1/visits/:id/prescriptions":    "DOKTER",
 	"GET /api/v1/visits/:id/prescriptions":     "DOKTER APOTEKER",
+	"POST /api/v1/users":                       "ADMIN",
+	"GET /api/v1/users":                        "ADMIN",
+	"GET /api/v1/users/me":                     "ADMIN PETUGAS PERAWAT DOKTER APOTEKER",
+	// Role lain hanya boleh untuk fotonya sendiri; ID acak di test ini milik orang lain, jadi 403.
+	"PUT /api/v1/users/:id/photo": "ADMIN",
+	"GET /api/v1/users/:id/photo": "ADMIN PETUGAS PERAWAT DOKTER APOTEKER",
 }
 
 func TestRBACMatrix(t *testing.T) {
@@ -53,6 +59,9 @@ func TestRBACMatrix(t *testing.T) {
 		}
 		for _, route := range router.Routes() {
 			name := route.Method + " " + route.Path
+			if !strings.HasPrefix(route.Path, "/api/v1/") {
+				continue // Swagger UI dan openapi.yaml memang publik di development
+			}
 			if name == "GET /api/v1/health" || name == "POST /api/v1/auth/login" {
 				continue
 			}

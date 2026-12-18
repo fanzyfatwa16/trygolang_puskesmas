@@ -68,9 +68,9 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Buat .env sementara dengan kunci acak
-        run: printf 'JWT_SECRET=%s\nINTERNAL_SERVICE_KEY=%s\n' "$(openssl rand -hex 32)" "$(openssl rand -hex 32)" > .env
+        run: printf 'JWT_SECRET=%s\nINTERNAL_SERVICE_KEY=%s\nMINIO_ACCESS_KEY=ci-minio\nMINIO_SECRET_KEY=%s\n' "$(openssl rand -hex 32)" "$(openssl rand -hex 32)" "$(openssl rand -hex 16)" > .env
       - run: docker compose up -d --build --wait --wait-timeout 180
-      - name: Uji jalan ketiga service
+      - name: Uji jalan semua service
         run: |
           set -eu
           fail() { echo "::error title=uji docker::$1"; exit 1; }
@@ -106,12 +106,23 @@ jobs:
           expect "medical ke visit" 404 "$dokter" http://localhost:8083/api/v1/visits/00000000-0000-4000-8000-000000000002/diagnoses \
             "{\"doctor_id\":\"$doctor\",\"anamnesis\":\"demam\",\"icd10_code\":\"J00\",\"diagnosis_notes\":\"uji\"}"
 
+          # Foto lewat MinIO: upload PNG 1x1, lalu dibaca lagi oleh akun lain di puskesmas yang sama
+          perawat=$(login perawat_menteng); [ -n "$perawat" ] || fail "login perawat_menteng gagal"
+          me=$(curl -sS -H "Authorization: Bearer $perawat" http://localhost:8081/api/v1/users/me | jq -r .data.id)
+          echo 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==' | base64 -d > foto.png
+          code=$(curl -s -o body.txt -w '%{http_code}' -X PUT -H "Authorization: Bearer $perawat" -F photo=@foto.png "http://localhost:8081/api/v1/users/$me/photo")
+          echo "upload foto: $code $(cat body.txt)"
+          [ "$code" = 200 ] || fail "upload foto: status $code. Respons: $(cat body.txt)"
+          type=$(curl -sS -o /dev/null -w '%{content_type}' -H "Authorization: Bearer $loket" "http://localhost:8081/api/v1/users/$me/photo")
+          [ "$type" = image/png ] || fail "baca foto: content-type $type, harus image/png"
+
+
       - name: Log container
         if: failure()
         run: |
           docker compose ps -a
           # Ringkasan log dikirim sebagai annotation supaya terlihat di halaman ringkasan run
-          for svc in postgres master-svc visit-svc medical-svc; do
+          for svc in postgres minio master-svc visit-svc medical-svc; do
             echo "::error title=log $svc::$(docker compose logs --no-color --tail 6 $svc | cut -c1-300 | tr "\n" "|")"
           done
       - if: always()

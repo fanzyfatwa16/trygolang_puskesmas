@@ -27,6 +27,7 @@ type User struct {
 	PasswordHash string    `gorm:"type:text;not null"`
 	Role         string    `gorm:"type:varchar(30);not null"`
 	IsActive     bool      `gorm:"not null;default:true"`
+	PhotoKey     *string   `gorm:"type:varchar(255)"` // lokasi foto di MinIO, nil jika belum ada
 	CreatedAt    time.Time
 	UpdatedAt    time.Time
 }

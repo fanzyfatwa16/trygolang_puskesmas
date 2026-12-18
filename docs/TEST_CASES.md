@@ -360,10 +360,87 @@ Kalau muncul `SKIP`, biasanya PostgreSQL belum menyala.
 
 ---
 
+## 11. Akun dan foto (MinIO)
+
+**Persiapan:** jalankan MinIO di terminal ke-4, lalu restart master-svc supaya tersambung ke MinIO:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts\start-minio.ps1
+```
+
+Isi lemari MinIO bisa dilihat di http://localhost:9001. Login dengan `MINIO_ACCESS_KEY` dan `MINIO_SECRET_KEY` dari `.env`.
+
+### 11.1 Akun
+
+Request dasar: `POST http://localhost:8081/api/v1/users`
+
+```json
+{
+  "username": "bidan_menteng",
+  "email": "bidan.menteng@puskesmas.local",
+  "password": "Bidan12345!",
+  "role": "PERAWAT"
+}
+```
+
+| | ID | Jenis | Login sebagai | Yang dilakukan | Harus keluar |
+|---|---|---|---|---|---|
+| [ ] | U-01 | ✅ | admin_menteng | Kirim body dasar | **201** `akun berhasil dibuat`, tanpa password di respons |
+| [ ] | U-02 | ❌ | admin_menteng | Kirim body dasar sekali lagi | **409** `username atau email sudah dipakai` |
+| [ ] | U-03 | ❌ | admin_menteng | `username` jadi `satpam_menteng`, `email` baru, `role` jadi `SATPAM` | **400** `role harus salah satu dari: ...` |
+| [ ] | U-04 | ❌ | admin_menteng | `username` dan `email` baru, `password` jadi `pendek` | **400** `password minimal 8 karakter` |
+| [ ] | U-05 | ❌ | loket_menteng | `username` dan `email` baru | **403** `role anda tidak memiliki izin untuk aksi ini` |
+| [ ] | U-06 | ✅ | admin_menteng | `GET http://localhost:8081/api/v1/users` | **200** daftar akun Menteng saja |
+| [ ] | U-07 | ✅ | – | Login sebagai `bidan_menteng` / `Bidan12345!` (simpan token-nya) | **200** `login berhasil` |
+| [ ] | U-08 | ✅ | bidan_menteng | `GET http://localhost:8081/api/v1/users/me`, simpan `id` sebagai `bidan_id` | **200** `profil berhasil diambil` |
+
+### 11.2 Foto
+
+Request dasar: `PUT http://localhost:8081/api/v1/users/{{bidan_id}}/photo`
+
+Di Postman: tab **Body → form-data**, isi Key `photo`, ubah jenisnya dari Text ke **File**, lalu pilih file JPG atau PNG di Value.
+
+| | ID | Jenis | Login sebagai | Yang dilakukan | Harus keluar |
+|---|---|---|---|---|---|
+| [ ] | F-01 | ❌ | loket_menteng | **GET** di URL yang sama, sebelum ada foto | **404** `pengguna belum mengunggah foto` |
+| [ ] | F-02 | ✅ | bidan_menteng | Kirim foto PNG/JPG (di bawah 2 MB) | **200** `foto berhasil diunggah`, ada `photo_url` |
+| [ ] | F-03 | ✅ | loket_menteng | **GET** di URL yang sama | **200**, foto tampil di tab Body Postman |
+| [ ] | F-04 | ❌ | bidan_menteng | Ganti `{{bidan_id}}` di URL dengan `id` akun loket_menteng | **403** `hanya ADMIN atau pemilik akun yang boleh mengganti foto` |
+| [ ] | F-05 | ✅ | admin_menteng | Sama seperti F-04: ADMIN boleh | **200** `foto berhasil diunggah` |
+| [ ] | F-06 | ❌ | bidan_menteng | Kirim file teks yang di-rename jadi `palsu.jpg` | **400** `foto harus berupa gambar JPG atau PNG yang valid` |
+| [ ] | F-07 | ❌ | bidan_menteng | Kirim file lebih dari 2 MB | **413** `ukuran foto maksimal 2 MB` |
+| [ ] | F-08 | ❌ | bidan_menteng | Key form-data ditulis `foto`, bukan `photo` | **400** `kirim foto sebagai form-data dengan key "photo" bertipe File` |
+| [ ] | F-09 | ❌ | admin_gambir | **GET** foto bidan Menteng | **404** `pengguna tidak ditemukan` |
+| [ ] | F-10 | ❌ | bidan_menteng | Matikan MinIO (`Ctrl + C`), lalu kirim foto lagi | **503** `penyimpanan foto sedang tidak tersedia, coba lagi` |
+| [ ] | A-08 | ✅ | admin_menteng | `GET http://localhost:8081/api/v1/audit-logs?action=UPLOAD_USER_PHOTO` | **200**, upload F-02 dan F-05 tercatat |
+
+Cara membuat file palsu untuk F-06: buat file teks berisi apa saja di Notepad, simpan sebagai `palsu.jpg` dengan "Save as type: All Files".
+
+Kalau F-01 sudah 404 dengan pesan `pengguna tidak ditemukan`, berarti `{{bidan_id}}` belum benar.
+
+---
+
+## 12. Swagger
+
+Buka di browser: **http://localhost:8081/swagger** (port 8082 dan 8083 juga bisa).
+
+| | ID | Jenis | Yang dilakukan | Harus keluar |
+|---|---|---|---|---|
+| [ ] | SW-01 | ✅ | Buka http://localhost:8081/swagger | Halaman Swagger dengan semua endpoint per kelompok |
+| [ ] | SW-02 | ✅ | `POST /auth/login` → **Try it out** → **Execute** | **200**, salin `access_token` |
+| [ ] | SW-03 | ✅ | Klik **Authorize**, tempel token, lalu jalankan `GET /visits` | **200**, request otomatis dikirim ke port 8082 |
+| [ ] | SW-04 | ❌ | Klik **Logout** di Authorize, jalankan `GET /visits` lagi | **401** `autentikasi diperlukan` |
+| [ ] | SW-05 | ✅ | Di Postman: **Import** → pilih file `docs/openapi.yaml` | Muncul collection berisi semua endpoint |
+
+Token yang ditempel di Swagger hilang saat halaman di-refresh. Ini disengaja, supaya token nggak tersimpan di browser.
+
+---
+
 ## Mau mengulang dari awal?
 
 1. Ganti `nik` dan `no_bpjs` dengan angka baru (tetap 16 dan 13 digit), juga di P-04, P-07, dan P-08. Data lama sudah tersimpan.
 2. Hapus variabel `visit_id` di Globals Postman, supaya script menyimpan kunjungan yang baru.
+3. Untuk bagian 11, ganti `username` dan `email` di U-01 (misalnya `bidan2_menteng`), karena akun lama sudah ada.
 
 ## Kalau hasilnya beda
 
