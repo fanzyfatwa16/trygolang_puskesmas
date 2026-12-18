@@ -1,0 +1,25 @@
+syntax = "proto3";
+
+package master.v1;
+
+option go_package = "GoLang/internal/pb/masterv1;masterv1";
+
+// MasterService dijalankan master-svc dan dipanggil visit-svc.
+service MasterService {
+  // CheckRegistration memeriksa pasien, BPJS, dan dokter sebelum kunjungan didaftarkan.
+  rpc CheckRegistration(CheckRegistrationRequest) returns (CheckRegistrationResponse);
+}
+
+// Tenant tidak ada di sini karena dikirim lewat metadata x-tenant-id.
+message CheckRegistrationRequest {
+  string patient_id = 1;
+  string doctor_id = 2;
+  string clinic_id = 3;
+}
+
+message CheckRegistrationResponse {
+  bool patient_exists = 1;
+  bool bpjs_active = 2;
+  string no_bpjs_masked = 3;
+  bool doctor_in_clinic = 4;
+}

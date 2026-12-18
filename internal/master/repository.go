@@ -1,6 +1,7 @@
 package master
 
 import (
+	"GoLang/internal/audit"
 	"context"
 	"errors"
 	"strings"
@@ -8,6 +9,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgconn"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
 var (
@@ -54,6 +56,7 @@ type ClinicRepository interface {
 type DoctorRepository interface {
 	Create(ctx context.Context, doctor *Doctor) error
 	FindBySIP(ctx context.Context, tenantID uuid.UUID, sipNumber string) (*Doctor, error)
+	ExistsActiveInClinic(ctx context.Context, tenantID, doctorID, clinicID uuid.UUID) (bool, error)
 	List(ctx context.Context, tenantID uuid.UUID, page, limit int) ([]Doctor, int64, error)
 }
 
@@ -100,7 +103,16 @@ func NewGormPatientRepository(db *gorm.DB) *GormPatientRepository {
 
 // Create menyimpan pasien baru ke PostgreSQL dan memetakan pelanggaran constraint unik.
 func (r *GormPatientRepository) Create(ctx context.Context, patient *Patient) error {
-	if err := r.db.WithContext(ctx).Create(patient).Error; err != nil {
+	err := r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if err := tx.Create(patient).Error; err != nil {
+			return err
+		}
+		return audit.Record(ctx, tx, audit.Entry{
+			TenantID: patient.TenantID, Action: audit.ActionCreatePatient, EntityType: "patient", EntityID: patient.ID,
+			Detail: map[string]any{"nik": patient.NIK, "no_bpjs": patient.NoBPJS},
+		})
+	})
+	if err != nil {
 		if mapped := mapPatientUniqueError(err); mapped != nil {
 			return mapped
 		}
@@ -181,21 +193,56 @@ func (r *GormPatientRepository) List(ctx context.Context, tenantID uuid.UUID, pa
 // Update memperbarui data pasien dalam ruang lingkup tenant_id pasien tersebut.
 // Sengaja tidak memakai Save karena Save melakukan INSERT ketika tidak ada baris yang cocok.
 func (r *GormPatientRepository) Update(ctx context.Context, patient *Patient) error {
-	result := r.db.WithContext(ctx).
-		Model(&Patient{}).
-		Where("tenant_id = ? AND id = ?", patient.TenantID, patient.ID).
-		Select("NIK", "NoBPJS", "Gender", "FullName", "BirthDate", "Phone", "Address", "UpdatedAt").
-		Updates(patient)
-	if result.Error != nil {
-		if mapped := mapPatientUniqueError(result.Error); mapped != nil {
-			return mapped
+	err := r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		// Data lama dikunci dan dibaca untuk mencatat field apa saja yang berubah.
+		var old Patient
+		err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).
+			Where("tenant_id = ? AND id = ?", patient.TenantID, patient.ID).
+			First(&old).Error
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return ErrPatientNotFound
 		}
-		return result.Error
+		if err != nil {
+			return err
+		}
+		if err := tx.Model(&Patient{}).
+			Where("tenant_id = ? AND id = ?", patient.TenantID, patient.ID).
+			Select("NIK", "NoBPJS", "BPJSActive", "Gender", "FullName", "BirthDate", "Phone", "Address", "UpdatedAt").
+			Updates(patient).Error; err != nil {
+			return err
+		}
+		return audit.Record(ctx, tx, audit.Entry{
+			TenantID: patient.TenantID, Action: audit.ActionUpdatePatient, EntityType: "patient", EntityID: patient.ID,
+			Detail: map[string]any{"nik": patient.NIK, "changed_fields": changedFields(&old, patient)},
+		})
+	})
+	if mapped := mapPatientUniqueError(err); mapped != nil {
+		return mapped
 	}
-	if result.RowsAffected == 0 {
-		return ErrPatientNotFound
+	return err
+}
+
+// changedFields mengembalikan nama field yang berubah, tanpa isinya agar data pribadi tidak masuk audit.
+func changedFields(old, updated *Patient) []string {
+	changed := []string{}
+	for _, f := range []struct {
+		name    string
+		differs bool
+	}{
+		{"nik", old.NIK != updated.NIK},
+		{"no_bpjs", old.NoBPJS != updated.NoBPJS},
+		{"bpjs_active", old.BPJSActive != updated.BPJSActive},
+		{"gender", old.Gender != updated.Gender},
+		{"full_name", old.FullName != updated.FullName},
+		{"birth_date", !old.BirthDate.Equal(updated.BirthDate)},
+		{"phone", old.Phone != updated.Phone},
+		{"address", old.Address != updated.Address},
+	} {
+		if f.differs {
+			changed = append(changed, f.name)
+		}
 	}
-	return nil
+	return changed
 }
 
 // GormClinicRepository adalah implementasi GORM PostgreSQL untuk ClinicRepository.
@@ -306,6 +353,17 @@ func (r *GormDoctorRepository) FindBySIP(ctx context.Context, tenantID uuid.UUID
 		return nil, err
 	}
 	return &doctor, nil
+}
+
+// ExistsActiveInClinic memeriksa apakah dokter aktif dan terdaftar pada poli aktif di tenantID.
+func (r *GormDoctorRepository) ExistsActiveInClinic(ctx context.Context, tenantID, doctorID, clinicID uuid.UUID) (bool, error) {
+	var total int64
+	err := r.db.WithContext(ctx).Model(&Doctor{}).
+		Joins("JOIN clinics ON clinics.id = doctors.clinic_id AND clinics.tenant_id = doctors.tenant_id").
+		Where("doctors.tenant_id = ? AND doctors.id = ? AND doctors.clinic_id = ?", tenantID, doctorID, clinicID).
+		Where("doctors.is_active AND clinics.is_active").
+		Count(&total).Error
+	return total > 0, err
 }
 
 // List mengembalikan daftar dokter terpaginasi beserta relasi Clinic pada tenantID.

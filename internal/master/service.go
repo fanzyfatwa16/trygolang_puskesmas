@@ -1,6 +1,7 @@
 package master
 
 import (
+	"GoLang/internal/contract"
 	"GoLang/pkg/validator"
 	"context"
 	"errors"
@@ -147,17 +148,18 @@ func (s *Service) RegisterPatient(ctx context.Context, rawTenant string, req Cre
 
 	now := time.Now().UTC()
 	patient := &Patient{
-		ID:        uuid.New(),
-		TenantID:  tenantID,
-		NIK:       nik,
-		NoBPJS:    noBPJS,
-		Gender:    gender,
-		FullName:  fullName,
-		BirthDate: birthDate,
-		Phone:     phone,
-		Address:   address,
-		CreatedAt: now,
-		UpdatedAt: now,
+		ID:         uuid.New(),
+		TenantID:   tenantID,
+		NIK:        nik,
+		NoBPJS:     noBPJS,
+		BPJSActive: true,
+		Gender:     gender,
+		FullName:   fullName,
+		BirthDate:  birthDate,
+		Phone:      phone,
+		Address:    address,
+		CreatedAt:  now,
+		UpdatedAt:  now,
 	}
 
 	if err := s.patientRepo.Create(ctx, patient); err != nil {
@@ -269,6 +271,9 @@ func (s *Service) UpdatePatient(ctx context.Context, rawTenant, idStr string, re
 	}
 	if noBPJS != "" {
 		patient.NoBPJS = noBPJS
+	}
+	if req.BPJSActive != nil {
+		patient.BPJSActive = *req.BPJSActive
 	}
 	patient.FullName = fullName
 	patient.BirthDate = birthDate
@@ -423,4 +428,29 @@ func (s *Service) ListDoctors(ctx context.Context, rawTenant string, page, limit
 		return nil, 0, err
 	}
 	return s.doctorRepo.List(ctx, tenantID, page, limit)
+}
+
+// CheckRegistration menjawab semua yang perlu diketahui visit sebelum mendaftarkan kunjungan.
+func (s *Service) CheckRegistration(ctx context.Context, tenantID, patientID, doctorID, clinicID uuid.UUID) (contract.RegistrationCheck, error) {
+	var check contract.RegistrationCheck
+	if _, err := s.resolveTenantID(ctx, tenantID.String()); err != nil {
+		return check, ignoreNotFound(err)
+	}
+	patient, err := s.patientRepo.FindByID(ctx, tenantID, patientID)
+	if err != nil {
+		return check, ignoreNotFound(err)
+	}
+	check.PatientExists = true
+	check.BPJSActive = patient.BPJSActive
+	check.NoBPJSMasked = validator.MaskBPJS(patient.NoBPJS)
+	check.DoctorInClinic, err = s.doctorRepo.ExistsActiveInClinic(ctx, tenantID, doctorID, clinicID)
+	return check, err
+}
+
+// ignoreNotFound mengubah "data tidak ada" menjadi nil; kegagalan lain seperti database mati tetap diteruskan.
+func ignoreNotFound(err error) error {
+	if errors.Is(err, ErrTenantNotFound) || errors.Is(err, ErrPatientNotFound) {
+		return nil
+	}
+	return err
 }

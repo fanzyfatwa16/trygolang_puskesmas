@@ -12,7 +12,7 @@
 | PB-04 | Pendaftaran kunjungan dan nomor antrean | visit | 8 | 2 | Belum |
 | PB-05 | Pemeriksaan awal (TTV) | visit | 5 | 2 | Belum |
 | PB-06 | Pemeriksaan dokter dan resep obat | medical | 8 | 2 | Belum |
-| PB-07 | Login JWT dan hak akses per role | auth | 8 | 3 | Sebagian: login selesai, hak akses belum |
+| PB-07 | Login JWT dan hak akses per role | auth | 8 | 3 | Selesai |
 | PB-08 | Riwayat, dashboard, audit trail, dan simulasi FHIR | visit, medical | 8 | 4 | Belum |
 
 ## Sprint 0 Backlog (Hari ke-1)

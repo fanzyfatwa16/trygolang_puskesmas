@@ -1,0 +1,14 @@
+# Kredensial tidak boleh masuk image
+.env
+.env.*
+
+.git
+.vscode
+docs/*.md
+migrations
+Dockerfile
+docker-compose.yml
+*.exe
+*.test
+*.out
+__debug_bin*

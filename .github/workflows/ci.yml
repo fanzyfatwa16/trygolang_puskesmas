@@ -1,0 +1,135 @@
+# Gerbang kualitas: setiap push dan pull request harus lolos ketiga job ini.
+name: ci
+
+on:
+  push:
+    branches: [main, develop]
+  pull_request:
+
+permissions:
+  contents: read
+
+env:
+  GO_VERSION: "1.27.5" # samakan dengan baris toolchain di go.mod
+
+jobs:
+  test:
+    name: vet, test -race, build
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:18-alpine
+        env:
+          POSTGRES_DB: puskesmas
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres # hanya untuk database sementara di CI
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U postgres -d puskesmas"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      DB_HOST: localhost
+      DB_PORT: "5432"
+      DB_USER: postgres
+      DB_PASSWORD: postgres
+      DB_NAME: puskesmas
+      DB_SSLMODE: disable
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: ${{ env.GO_VERSION }}
+      # Dipasang sekali di awal supaya test yang berjalan paralel tidak berebut memasangnya.
+      - run: psql -h localhost -U postgres -d puskesmas -c "CREATE EXTENSION IF NOT EXISTS pgcrypto"
+        env:
+          PGPASSWORD: postgres
+      - run: go vet ./...
+      - run: go test -race -count=1 ./...
+      - run: go build ./...
+
+  vulncheck:
+    name: govulncheck (ISO 27001 A.8.8)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: ${{ env.GO_VERSION }}
+      - run: go run golang.org/x/vuln/cmd/govulncheck@latest ./...
+
+  docker:
+    name: docker compose
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - name: Buat .env sementara dengan kunci acak
+        run: printf 'JWT_SECRET=%s\nINTERNAL_SERVICE_KEY=%s\nMINIO_ACCESS_KEY=ci-minio\nMINIO_SECRET_KEY=%s\n' "$(openssl rand -hex 32)" "$(openssl rand -hex 32)" "$(openssl rand -hex 16)" > .env
+      - name: Build dan nyalakan semua container
+        run: |
+          if ! docker compose up -d --build --wait --wait-timeout 300 > up.log 2>&1; then
+            cat up.log
+            echo "::error title=docker compose up::$(tail -c 1500 up.log | tr "\n" "|")"
+            exit 1
+          fi
+      - name: Uji jalan semua service
+        run: |
+          set -eu
+          fail() { echo "::error title=uji docker::$1"; exit 1; }
+
+          for port in 8081 8082 8083; do
+            curl -fsS "http://localhost:$port/api/v1/health" || fail "health port $port tidak menjawab"
+            echo
+          done
+
+          # Container tidak boleh berjalan sebagai root
+          uid=$(docker compose exec -T master-svc id -u | tr -d '\r')
+          [ "$uid" = 10001 ] || fail "container berjalan sebagai uid $uid, harus 10001"
+
+          login() {
+            curl -sS http://localhost:8081/api/v1/auth/login \
+              -d "{\"username\":\"$1\",\"password\":\"Puskesmas123!\"}" | jq -r '.data.access_token // empty'
+          }
+          # expect NAMA STATUS_HARAPAN TOKEN URL BODY
+          expect() {
+            code=$(curl -s -o body.txt -w '%{http_code}' -H "Authorization: Bearer $3" "$4" -d "$5")
+            echo "$1: $code $(cat body.txt)"
+            [ "$code" = "$2" ] || fail "$1: status $code, harus $2. Respons: $(cat body.txt)"
+          }
+          loket=$(login loket_menteng); [ -n "$loket" ] || fail "login loket_menteng gagal"
+          dokter=$(login dokter_menteng); [ -n "$dokter" ] || fail "login dokter_menteng gagal"
+          doctor=d1000001-0000-4000-8000-000000000001
+
+          # visit-svc bertanya ke master-svc lewat gRPC: pasien yang tidak ada harus 404, bukan 503
+          expect "visit ke master" 404 "$loket" http://localhost:8082/api/v1/visits \
+            "{\"patient_id\":\"00000000-0000-4000-8000-000000000001\",\"clinic_id\":\"c1000001-0000-4000-8000-000000000001\",\"doctor_id\":\"$doctor\"}"
+
+          # medical-svc bertanya ke visit-svc lewat gRPC: kunjungan yang tidak ada harus 404, bukan 503
+          expect "medical ke visit" 404 "$dokter" http://localhost:8083/api/v1/visits/00000000-0000-4000-8000-000000000002/diagnoses \
+            "{\"doctor_id\":\"$doctor\",\"anamnesis\":\"demam\",\"icd10_code\":\"J00\",\"diagnosis_notes\":\"uji\"}"
+
+          # Foto lewat MinIO: upload PNG 1x1, lalu dibaca lagi oleh akun lain di puskesmas yang sama
+          perawat=$(login perawat_menteng); [ -n "$perawat" ] || fail "login perawat_menteng gagal"
+          me=$(curl -sS -H "Authorization: Bearer $perawat" http://localhost:8081/api/v1/users/me | jq -r .data.id)
+          echo 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==' | base64 -d > foto.png
+          code=$(curl -s -o body.txt -w '%{http_code}' -X PUT -H "Authorization: Bearer $perawat" -F photo=@foto.png "http://localhost:8081/api/v1/users/$me/photo")
+          echo "upload foto: $code $(cat body.txt)"
+          [ "$code" = 200 ] || fail "upload foto: status $code. Respons: $(cat body.txt)"
+          type=$(curl -sS -o /dev/null -w '%{content_type}' -H "Authorization: Bearer $loket" "http://localhost:8081/api/v1/users/$me/photo")
+          [ "$type" = image/png ] || fail "baca foto: content-type $type, harus image/png"
+
+
+      - name: Log container
+        if: failure()
+        run: |
+          docker compose ps -a
+          # Ringkasan log dikirim sebagai annotation supaya terlihat di halaman ringkasan run
+          for svc in postgres minio master-svc visit-svc medical-svc; do
+            echo "::error title=log $svc::$(docker compose logs --no-color --tail 6 $svc | cut -c1-300 | tr "\n" "|")"
+          done
+      - if: always()
+        run: docker compose down -v

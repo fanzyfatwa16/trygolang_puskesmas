@@ -25,6 +25,7 @@ func setupTestRouter() *gin.Engine {
 			tenant = "puskesmas-01"
 		}
 		c.Set(middleware.ContextTenantID, tenant)
+		c.Set(middleware.ContextRole, middleware.RoleAdmin)
 	})
 
 	svc := newTestService()

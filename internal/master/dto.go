@@ -19,13 +19,14 @@ type CreatePatientRequest struct {
 // UpdatePatientRequest adalah DTO perubahan data pasien. NIK dan NoBPJS opsional: response
 // hanya berisi versi tersamarkan, sehingga client cukup mengirimnya jika memang berubah.
 type UpdatePatientRequest struct {
-	NIK       string `json:"nik,omitempty"`
-	NoBPJS    string `json:"no_bpjs,omitempty"`
-	FullName  string `json:"full_name" binding:"required,min=3,max=150"`
-	BirthDate string `json:"birth_date" binding:"required"` // Format YYYY-MM-DD
-	Gender    string `json:"gender" binding:"required,oneof=L P"`
-	Phone     string `json:"phone" binding:"omitempty,max=20"`
-	Address   string `json:"address" binding:"omitempty,max=500"`
+	NIK        string `json:"nik,omitempty"`
+	NoBPJS     string `json:"no_bpjs,omitempty"`
+	FullName   string `json:"full_name" binding:"required,min=3,max=150"`
+	BirthDate  string `json:"birth_date" binding:"required"` // Format YYYY-MM-DD
+	Gender     string `json:"gender" binding:"required,oneof=L P"`
+	Phone      string `json:"phone" binding:"omitempty,max=20"`
+	Address    string `json:"address" binding:"omitempty,max=500"`
+	BPJSActive *bool  `json:"bpjs_active,omitempty"` // Tidak dikirim berarti tidak diubah
 }
 
 // SearchPatientRequest adalah DTO pencarian pasien berdasarkan NIK melalui JSON body.
@@ -58,6 +59,7 @@ type PatientResponse struct {
 	TenantID     string `json:"tenant_id"`
 	NIKMasked    string `json:"nik_masked"`
 	NoBPJSMasked string `json:"no_bpjs_masked"`
+	BPJSActive   bool   `json:"bpjs_active"`
 	Gender       string `json:"gender"`
 	FullName     string `json:"full_name"`
 	BirthDate    string `json:"birth_date"`
@@ -137,6 +139,7 @@ func ToPatientResponse(p *Patient) PatientResponse {
 		TenantID:     p.TenantID.String(),
 		NIKMasked:    validator.MaskNIK(p.NIK),
 		NoBPJSMasked: validator.MaskBPJS(p.NoBPJS),
+		BPJSActive:   p.BPJSActive,
 		Gender:       p.Gender,
 		FullName:     p.FullName,
 		BirthDate:    p.BirthDate.Format("2006-01-02"),

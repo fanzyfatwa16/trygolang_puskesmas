@@ -1,63 +1,52 @@
 package main
 
 import (
+	"GoLang/internal/app"
+	"GoLang/internal/audit"
 	"GoLang/internal/auth"
-	"GoLang/internal/master"
+	"GoLang/internal/medical"
+	"GoLang/internal/visit"
 	"GoLang/pkg/database"
+	"GoLang/pkg/logger"
 	"GoLang/pkg/token"
-	"context"
-	"log"
 	"os"
-	"time"
 
 	"github.com/gin-gonic/gin"
+	"go.uber.org/zap"
 )
 
-// accessTokenTTL adalah masa berlaku token, kira-kira satu shift kerja.
-const accessTokenTTL = 8 * time.Hour
-
 func main() {
+	logger.Setup("puskesmas-api")
 	db, err := database.ConnectPostgresFromEnv()
 	if err != nil {
-		log.Fatalf("koneksi PostgreSQL gagal: %v\nPastikan PostgreSQL berjalan (mis. 'docker compose up -d') dan konfigurasi .env sesuai.", err)
+		zap.L().Fatal("koneksi PostgreSQL gagal, pastikan PostgreSQL berjalan dan .env sesuai", zap.Error(err))
 	}
 
-	if os.Getenv("APP_ENV") == "production" {
-		gin.SetMode(gin.ReleaseMode)
-	}
+	gin.SetMode(gin.ReleaseMode) // mode debug Gin mencetak teks biasa, bukan JSON
 
 	port := os.Getenv("PORT")
 	if port == "" {
 		port = "8080"
 	}
 
-	tokens, err := token.NewManager(os.Getenv("JWT_SECRET"), accessTokenTTL)
+	tokens, err := token.NewManager(os.Getenv("JWT_SECRET"), app.AccessTokenTTL)
 	if err != nil {
-		log.Fatalf("konfigurasi autentikasi tidak valid: %v", err)
+		zap.L().Fatal("konfigurasi autentikasi tidak valid", zap.Error(err))
 	}
 	authSvc, err := auth.NewService(auth.NewGormUserRepository(db), tokens)
 	if err != nil {
-		log.Fatalf("gagal menyiapkan autentikasi: %v", err)
+		zap.L().Fatal("gagal menyiapkan autentikasi", zap.Error(err))
 	}
 
-	tenantRepo := master.NewGormTenantRepository(db)
-	patientRepo := master.NewGormPatientRepository(db)
-	clinicRepo := master.NewGormClinicRepository(db)
-	doctorRepo := master.NewGormDoctorRepository(db)
+	masterSvc := app.NewMasterService(db)
+	// masterSvc memenuhi kontrak visit.MasterReader, sehingga visit tidak perlu meng-import master.
+	visitSvc := visit.NewService(visit.NewGormRepository(db), masterSvc)
+	medicalSvc := medical.NewService(medical.NewGormRepository(db), visitSvc)
 
-	masterSvc := master.NewService(tenantRepo, patientRepo, clinicRepo, doctorRepo)
-	dbPing := func(ctx context.Context) error {
-		sqlDB, err := db.DB()
-		if err != nil {
-			return err
-		}
-		return sqlDB.PingContext(ctx)
-	}
+	router := NewRouter(masterSvc, visitSvc, medicalSvc, authSvc, audit.NewRepository(db), tokens, app.PingDB(db))
 
-	router := NewRouter(masterSvc, authSvc, tokens, dbPing)
-
-	log.Printf("puskesmas-api listening on :%s", port)
+	zap.L().Info("http_listening", zap.String("port", port))
 	if err := router.Run(":" + port); err != nil {
-		log.Fatalf("gagal menjalankan server: %v", err)
+		zap.L().Fatal("gagal menjalankan HTTP", zap.Error(err))
 	}
 }
