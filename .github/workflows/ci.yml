@@ -1,0 +1,100 @@
+# Gerbang kualitas: setiap push dan pull request harus lolos ketiga job ini.
+name: ci
+
+on:
+  push:
+    branches: [main, develop]
+  pull_request:
+
+permissions:
+  contents: read
+
+env:
+  GO_VERSION: "1.27.5" # samakan dengan baris toolchain di go.mod
+
+jobs:
+  test:
+    name: vet, test -race, build
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:18-alpine
+        env:
+          POSTGRES_DB: puskesmas
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres # hanya untuk database sementara di CI
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U postgres -d puskesmas"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      DB_HOST: localhost
+      DB_PORT: "5432"
+      DB_USER: postgres
+      DB_PASSWORD: postgres
+      DB_NAME: puskesmas
+      DB_SSLMODE: disable
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: ${{ env.GO_VERSION }}
+      # Dipasang sekali di awal supaya test yang berjalan paralel tidak berebut memasangnya.
+      - run: psql -h localhost -U postgres -d puskesmas -c "CREATE EXTENSION IF NOT EXISTS pgcrypto"
+        env:
+          PGPASSWORD: postgres
+      - run: go vet ./...
+      - run: go test -race -count=1 ./...
+      - run: go build ./...
+
+  vulncheck:
+    name: govulncheck (ISO 27001 A.8.8)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: ${{ env.GO_VERSION }}
+      - run: go run golang.org/x/vuln/cmd/govulncheck@latest ./...
+
+  docker:
+    name: docker compose
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Buat .env sementara dengan kunci acak
+        run: printf 'JWT_SECRET=%s\nINTERNAL_SERVICE_KEY=%s\n' "$(openssl rand -hex 32)" "$(openssl rand -hex 32)" > .env
+      - run: docker compose up -d --build --wait --wait-timeout 180
+      - name: Uji jalan ketiga service
+        run: |
+          set -eu
+          for port in 8081 8082 8083; do curl -fsS "http://localhost:$port/api/v1/health"; echo; done
+
+          # Container tidak boleh berjalan sebagai root
+          test "$(docker compose exec -T master-svc id -u)" = 10001
+
+          login() {
+            curl -fsS http://localhost:8081/api/v1/auth/login \
+              -d "{\"username\":\"$1\",\"password\":\"Puskesmas123!\"}" | jq -r .data.access_token
+          }
+          status() { curl -s -o /dev/null -w '%{http_code}' -H "Authorization: Bearer $1" "$2" -d "$3"; }
+          doctor=d1000001-0000-4000-8000-000000000001
+
+          # visit-svc bertanya ke master-svc lewat gRPC: pasien yang tidak ada harus 404, bukan 503
+          code=$(status "$(login loket_menteng)" http://localhost:8082/api/v1/visits \
+            "{\"patient_id\":\"00000000-0000-4000-8000-000000000001\",\"clinic_id\":\"c1000001-0000-4000-8000-000000000001\",\"doctor_id\":\"$doctor\"}")
+          echo "visit -> master: $code"; test "$code" = 404
+
+          # medical-svc bertanya ke visit-svc lewat gRPC: kunjungan yang tidak ada harus 404, bukan 503
+          code=$(status "$(login dokter_menteng)" http://localhost:8083/api/v1/visits/00000000-0000-4000-8000-000000000002/diagnoses \
+            "{\"doctor_id\":\"$doctor\",\"anamnesis\":\"demam\",\"icd10_code\":\"J00\",\"diagnosis_notes\":\"uji\"}")
+          echo "medical -> visit: $code"; test "$code" = 404
+      - if: failure()
+        run: docker compose logs
+      - if: always()
+        run: docker compose down -v

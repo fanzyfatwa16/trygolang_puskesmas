@@ -1,4 +1,4 @@
-# Tahap 1: build binary Go
+# Tahap 1: build semua binary Go
 FROM golang:1.27-alpine AS builder
 WORKDIR /src
 
@@ -7,14 +7,17 @@ COPY go.mod go.sum ./
 RUN go mod download
 
 COPY . .
-RUN CGO_ENABLED=0 GOOS=linux go build -trimpath -ldflags="-s -w" -o /out/api ./cmd/api
+# Satu image berisi 4 program; docker-compose.yml memilih program mana yang dijalankan tiap container
+RUN for svc in master-svc visit-svc medical-svc api; do \
+      CGO_ENABLED=0 GOOS=linux go build -trimpath -ldflags="-s -w" -o /out/$svc ./cmd/$svc || exit 1; \
+    done
 
-# Tahap 2: image akhir hanya berisi binary, tanpa source code
+# Tahap 2: image akhir hanya berisi binary, tanpa source code dan compiler
 FROM alpine:3.22
 RUN adduser -D -H -u 10001 app
-COPY --from=builder /out/api /usr/local/bin/api
+COPY --from=builder /out/ /usr/local/bin/
 
 # Jalankan sebagai user biasa, bukan root
 USER app
-EXPOSE 8080
+EXPOSE 8080 8081 8082 8083 9081 9082
 CMD ["api"]
