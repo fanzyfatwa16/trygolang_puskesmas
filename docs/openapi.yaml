@@ -1,0 +1,1349 @@
+openapi: 3.0.3
+info:
+  title: Puskesmas API
+  version: 1.0.0
+  description: |
+    API Sistem Informasi Pelayanan Puskesmas, terdiri dari 4 service:
+
+    | Service | Port | Isi |
+    |---|---|---|
+    | master-svc | 8081 | login, akun dan foto, pasien, poli, dokter, audit |
+    | visit-svc | 8082 | pendaftaran kunjungan, antrean, TTV |
+    | medical-svc | 8083 | diagnosis, resep, FHIR dan kirim SATUSEHAT |
+    | notification-svc | 8084 | notifikasi real-time (SSE) |
+
+    **Cara mencoba:**
+    1. Jalankan `POST /auth/login` (misalnya `loket_menteng` / `Puskesmas123!`).
+    2. Salin `access_token`, klik tombol **Authorize**, lalu tempel token-nya.
+    3. Setiap endpoint otomatis dikirim ke port service pemiliknya.
+
+    Tenant (Puskesmas) selalu diambil dari token. Header `X-Tenant-ID` boleh dikirim,
+    tetapi jika berbeda dengan tenant di token, request ditolak 403.
+
+    Semua respons memakai format yang sama: `success`, `message`, lalu `data`, `meta` (daftar), atau `errors`.
+servers:
+  - url: http://localhost:8081/api/v1
+    description: master-svc
+
+tags:
+  - name: Sistem
+  - name: Auth
+  - name: Akun
+    description: Akun petugas dan foto profil (disimpan di MinIO).
+  - name: Puskesmas
+  - name: Pasien
+  - name: Poli
+  - name: Dokter
+  - name: Audit
+  - name: Kunjungan
+    description: visit-svc, port 8082.
+  - name: Laporan
+    description: Laporan PDF (visit-svc, port 8082).
+  - name: Pemeriksaan
+    description: medical-svc, port 8083.
+  - name: SATUSEHAT
+    description: Pemetaan HL7 FHIR dan pengiriman ke SATUSEHAT (medical-svc, port 8083).
+  - name: Notifikasi
+    description: notification-svc, port 8084.
+
+security:
+  - bearerAuth: []
+
+paths:
+  /health:
+    servers:
+      - url: http://localhost:8081/api/v1
+        description: master-svc
+      - url: http://localhost:8082/api/v1
+        description: visit-svc
+      - url: http://localhost:8083/api/v1
+        description: medical-svc
+      - url: http://localhost:8084/api/v1
+        description: notification-svc (database NOT_USED)
+    get:
+      tags: [Sistem]
+      summary: Cek service dan koneksi database
+      security: []
+      responses:
+        "200":
+          description: Service dan database hidup.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/Envelope"
+                  - type: object
+                    properties:
+                      data:
+                        type: object
+                        properties:
+                          service: { type: string, example: master-svc }
+                          status: { type: string, example: UP }
+                          database: { type: string, example: UP }
+        "503":
+          $ref: "#/components/responses/Unavailable"
+
+  /auth/login:
+    post:
+      tags: [Auth]
+      summary: Login dan dapatkan access token
+      description: Pesan gagal sengaja sama untuk username salah, password salah, maupun akun nonaktif.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/LoginRequest"
+      responses:
+        "200":
+          description: Login berhasil.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/Envelope"
+                  - type: object
+                    properties:
+                      data: { $ref: "#/components/schemas/LoginResponse" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+
+  /users:
+    post:
+      tags: [Akun]
+      summary: Buat akun petugas (ADMIN)
+      description: Akun dibuat di Puskesmas milik ADMIN yang login.
+      parameters:
+        - $ref: "#/components/parameters/TenantHeader"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateUserRequest"
+      responses:
+        "201":
+          description: Akun dibuat.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/UserEnvelope" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "409": { $ref: "#/components/responses/Conflict" }
+    get:
+      tags: [Akun]
+      summary: Daftar akun di Puskesmas sendiri (ADMIN)
+      parameters:
+        - $ref: "#/components/parameters/Page"
+        - $ref: "#/components/parameters/Limit"
+        - $ref: "#/components/parameters/TenantHeader"
+      responses:
+        "200":
+          description: Daftar akun.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/PaginatedEnvelope"
+                  - type: object
+                    properties:
+                      data:
+                        type: array
+                        items: { $ref: "#/components/schemas/User" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+
+  /users/me:
+    get:
+      tags: [Akun]
+      summary: Profil akun yang sedang login
+      responses:
+        "200":
+          description: Profil.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/UserEnvelope" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+
+  /users/{id}/photo:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+    put:
+      tags: [Akun]
+      summary: Unggah atau ganti foto profil
+      description: |
+        ADMIN boleh mengganti foto akun mana pun di Puskesmas-nya; role lain hanya fotonya sendiri.
+
+        Aturan file: JPG atau PNG asli (dicek dari isi file, bukan nama), maksimal 2 MB,
+        lebar dan tinggi maksimal 2048 piksel. Gambar disimpan ulang oleh server, sehingga
+        metadata seperti lokasi GPS kamera ikut terbuang. Foto lama otomatis dihapus.
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [photo]
+              properties:
+                photo:
+                  type: string
+                  format: binary
+                  description: File JPG atau PNG.
+      responses:
+        "200":
+          description: Foto tersimpan. `photo_url` menunjuk ke endpoint GET foto.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/UserEnvelope" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "413":
+          description: File lebih dari 2 MB.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorResponse" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+    get:
+      tags: [Akun]
+      summary: Lihat foto profil
+      description: Bisa dilihat semua petugas di Puskesmas yang sama. Foto Puskesmas lain menjawab 404.
+      responses:
+        "200":
+          description: File gambar.
+          content:
+            image/jpeg:
+              schema: { type: string, format: binary }
+            image/png:
+              schema: { type: string, format: binary }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+
+  /tenants/me:
+    get:
+      tags: [Puskesmas]
+      summary: Data Puskesmas milik akun yang login
+      responses:
+        "200":
+          description: Data Puskesmas.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/Envelope"
+                  - type: object
+                    properties:
+                      data: { $ref: "#/components/schemas/Tenant" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+
+  /patients:
+    post:
+      tags: [Pasien]
+      summary: Daftarkan pasien baru (ADMIN, PETUGAS)
+      parameters:
+        - $ref: "#/components/parameters/TenantHeader"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/CreatePatientRequest" }
+      responses:
+        "201":
+          description: Pasien terdaftar. NIK dan nomor BPJS hanya dikirim dalam bentuk tersamarkan.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/PatientEnvelope" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "409": { $ref: "#/components/responses/Conflict" }
+    get:
+      tags: [Pasien]
+      summary: Daftar pasien (ADMIN, PETUGAS, PERAWAT, DOKTER)
+      parameters:
+        - $ref: "#/components/parameters/Page"
+        - $ref: "#/components/parameters/Limit"
+        - name: keyword
+          in: query
+          description: Cari berdasarkan nama.
+          schema: { type: string }
+      responses:
+        "200":
+          description: Daftar pasien.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/PaginatedEnvelope"
+                  - type: object
+                    properties:
+                      data:
+                        type: array
+                        items: { $ref: "#/components/schemas/Patient" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+
+  /patients/import:
+    post:
+      tags: [Pasien]
+      summary: Import pasien dari file CSV (ADMIN)
+      description: |
+        Baris pertama berisi judul kolom: `nik,no_bpjs,full_name,birth_date,gender`, boleh ditambah
+        `phone` dan `address`. Maksimal 20 MB dan 100.000 baris. Aturan tiap baris sama dengan
+        `POST /patients`. Baris yang salah atau sudah terdaftar dicatat di `errors` (maksimal 100 ditampilkan)
+        tanpa menghentikan baris lain. Semua pasien masuk ke Puskesmas pemilik token.
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [file]
+              properties:
+                file:
+                  type: string
+                  format: binary
+                  description: File .csv
+      responses:
+        "200":
+          description: Import selesai, mungkin dengan sebagian baris gagal.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/Envelope"
+                  - type: object
+                    properties:
+                      data: { $ref: "#/components/schemas/ImportSummary" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "413":
+          description: File lebih dari 20 MB.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorResponse" }
+
+  /patients/{id}:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+    get:
+      tags: [Pasien]
+      summary: Detail pasien (ADMIN, PETUGAS, PERAWAT, DOKTER)
+      responses:
+        "200":
+          description: Data pasien.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/PatientEnvelope" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+    put:
+      tags: [Pasien]
+      summary: Ubah data pasien (ADMIN, PETUGAS)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/UpdatePatientRequest" }
+      responses:
+        "200":
+          description: Data pasien diperbarui.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/PatientEnvelope" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+
+  /patients/search:
+    post:
+      tags: [Pasien]
+      summary: Cari pasien dengan NIK (ADMIN, PETUGAS)
+      description: NIK dikirim di body, bukan di URL, supaya tidak tercatat di log server.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [nik]
+              properties:
+                nik: { type: string, pattern: "^[0-9]{16}$", example: "3171012501950077" }
+      responses:
+        "200":
+          description: Pasien ditemukan.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/PatientEnvelope" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+
+  /patients/search-bpjs:
+    post:
+      tags: [Pasien]
+      summary: Cari pasien dengan nomor BPJS (ADMIN, PETUGAS)
+      requestBody:
+        $ref: "#/components/requestBodies/SearchBPJS"
+      responses:
+        "200":
+          description: Pasien ditemukan.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/PatientEnvelope" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+
+  /master/patients/search-bpjs:
+    post:
+      tags: [Pasien]
+      summary: Alias cari pasien dengan nomor BPJS (latihan Hari 2)
+      description: Sama persis dengan `POST /patients/search-bpjs`.
+      requestBody:
+        $ref: "#/components/requestBodies/SearchBPJS"
+      responses:
+        "200":
+          description: Pasien ditemukan.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/PatientEnvelope" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+
+  /patients/validate-bpjs:
+    post:
+      tags: [Pasien]
+      summary: Periksa format NIK, BPJS, dan gender tanpa menyimpan (ADMIN, PETUGAS)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [nik, no_bpjs, gender]
+              properties:
+                nik: { type: string, example: "3171012501950077" }
+                no_bpjs: { type: string, example: "0001234567877" }
+                gender: { type: string, enum: [L, P] }
+      responses:
+        "200":
+          description: Data valid.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/Envelope"
+                  - type: object
+                    properties:
+                      data:
+                        type: object
+                        properties:
+                          valid: { type: boolean }
+                          gender: { type: string }
+                          no_bpjs_masked: { type: string, example: "0001*****7877" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+
+  /clinics:
+    post:
+      tags: [Poli]
+      summary: Tambah poli (ADMIN)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [code, name]
+              properties:
+                code: { type: string, maxLength: 20, example: POLI-ANAK }
+                name: { type: string, maxLength: 100, example: Poli Anak }
+                description: { type: string }
+      responses:
+        "201":
+          description: Poli dibuat.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/Envelope"
+                  - type: object
+                    properties:
+                      data: { $ref: "#/components/schemas/Clinic" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "409": { $ref: "#/components/responses/Conflict" }
+    get:
+      tags: [Poli]
+      summary: Daftar poli (ADMIN, PETUGAS, PERAWAT, DOKTER)
+      parameters:
+        - $ref: "#/components/parameters/Page"
+        - $ref: "#/components/parameters/Limit"
+      responses:
+        "200":
+          description: Daftar poli.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/PaginatedEnvelope"
+                  - type: object
+                    properties:
+                      data:
+                        type: array
+                        items: { $ref: "#/components/schemas/Clinic" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+
+  /doctors:
+    post:
+      tags: [Dokter]
+      summary: Tambah dokter (ADMIN)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [clinic_id, sip_number, full_name, specialization]
+              properties:
+                clinic_id: { type: string, format: uuid, example: c1000001-0000-4000-8000-000000000001 }
+                sip_number: { type: string, maxLength: 50, example: SIP-MTG-009/2026 }
+                full_name: { type: string, maxLength: 150, example: dr. Sinta Dewi }
+                specialization: { type: string, maxLength: 100, example: Umum }
+      responses:
+        "201":
+          description: Dokter dibuat.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/Envelope"
+                  - type: object
+                    properties:
+                      data: { $ref: "#/components/schemas/Doctor" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+    get:
+      tags: [Dokter]
+      summary: Daftar dokter (ADMIN, PETUGAS, PERAWAT, DOKTER)
+      parameters:
+        - $ref: "#/components/parameters/Page"
+        - $ref: "#/components/parameters/Limit"
+      responses:
+        "200":
+          description: Daftar dokter beserta polinya.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/PaginatedEnvelope"
+                  - type: object
+                    properties:
+                      data:
+                        type: array
+                        items: { $ref: "#/components/schemas/Doctor" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+
+  /audit-logs:
+    get:
+      tags: [Audit]
+      summary: Riwayat aksi penting (ADMIN)
+      description: Hanya catatan Puskesmas sendiri. NIK dan BPJS tersamarkan, password dan isi medis tidak pernah dicatat.
+      parameters:
+        - $ref: "#/components/parameters/Page"
+        - $ref: "#/components/parameters/Limit"
+        - name: action
+          in: query
+          description: Saring berdasarkan jenis aksi.
+          schema:
+            type: string
+            enum: [LOGIN, CREATE_PATIENT, UPDATE_PATIENT, CREATE_VISIT, CREATE_DIAGNOSIS, CREATE_PRESCRIPTION, CREATE_USER, UPLOAD_USER_PHOTO, SEND_SATUSEHAT, IMPORT_PATIENTS, EXPORT_VISIT_REPORT]
+      responses:
+        "200":
+          description: Daftar catatan audit, terbaru lebih dulu.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/PaginatedEnvelope"
+                  - type: object
+                    properties:
+                      data:
+                        type: array
+                        items: { $ref: "#/components/schemas/AuditLog" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+
+  /reports/visits/pdf:
+    servers:
+      - url: http://localhost:8082/api/v1
+        description: visit-svc
+    get:
+      tags: [Laporan]
+      summary: Unduh laporan kunjungan dalam PDF (ADMIN)
+      description: >-
+        Rekap kunjungan satu Puskesmas pada rentang tanggal tertentu: ringkasan per status, rekap per poli,
+        dan tabel detail. NIK pasien disamarkan. Nama pasien, dokter, dan poli diambil dari master-svc
+        lewat gRPC dalam satu panggilan. Setiap unduhan tercatat di audit (EXPORT_VISIT_REPORT).
+      parameters:
+        - name: start_date
+          in: query
+          required: true
+          description: Tanggal awal (YYYY-MM-DD).
+          schema: { type: string, format: date, example: "2026-12-01" }
+        - name: end_date
+          in: query
+          required: true
+          description: Tanggal akhir (YYYY-MM-DD), tidak boleh sebelum start_date. Rentang maksimal 31 hari.
+          schema: { type: string, format: date, example: "2026-12-31" }
+      responses:
+        "200":
+          description: File PDF (A4 landscape).
+          headers:
+            Content-Disposition:
+              description: attachment; filename="laporan-kunjungan_START_END.pdf"
+              schema: { type: string }
+          content:
+            application/pdf:
+              schema: { type: string, format: binary }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "422":
+          description: Lebih dari 10.000 kunjungan pada rentang itu; persempit rentang tanggal.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorResponse" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+
+  /visits:
+    servers:
+      - url: http://localhost:8082/api/v1
+        description: visit-svc
+    post:
+      tags: [Kunjungan]
+      summary: Daftarkan kunjungan dan ambil nomor antrean (ADMIN, PETUGAS)
+      description: visit-svc memeriksa pasien, poli, dokter, dan status BPJS ke master-svc lewat gRPC.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/CreateVisitRequest" }
+      responses:
+        "201":
+          description: Kunjungan terdaftar dengan status REGISTERED.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/Envelope"
+                  - type: object
+                    properties:
+                      data: { $ref: "#/components/schemas/Visit" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+    get:
+      tags: [Kunjungan]
+      summary: Daftar kunjungan (ADMIN, PETUGAS, PERAWAT, DOKTER)
+      parameters:
+        - $ref: "#/components/parameters/Page"
+        - $ref: "#/components/parameters/Limit"
+      responses:
+        "200":
+          description: Daftar kunjungan, tanpa data TTV.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/PaginatedEnvelope"
+                  - type: object
+                    properties:
+                      data:
+                        type: array
+                        items: { $ref: "#/components/schemas/Visit" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+
+  /visits/{id}:
+    servers:
+      - url: http://localhost:8082/api/v1
+        description: visit-svc
+    parameters:
+      - $ref: "#/components/parameters/Id"
+    get:
+      tags: [Kunjungan]
+      summary: Detail kunjungan beserta TTV (ADMIN, PETUGAS, PERAWAT, DOKTER)
+      responses:
+        "200":
+          description: Detail kunjungan. `vital_signs` bernilai null jika TTV belum diisi.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/VisitDetailEnvelope" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+
+  /visits/{id}/vital-signs:
+    servers:
+      - url: http://localhost:8082/api/v1
+        description: visit-svc
+    parameters:
+      - $ref: "#/components/parameters/Id"
+    post:
+      tags: [Kunjungan]
+      summary: Catat TTV (PERAWAT)
+      description: Hanya sekali, saat status REGISTERED. Status berubah menjadi TTV_DONE.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/CreateVitalSignRequest" }
+      responses:
+        "201":
+          description: TTV tercatat.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/VisitDetailEnvelope" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+
+  /visits/{id}/diagnoses:
+    servers:
+      - url: http://localhost:8083/api/v1
+        description: medical-svc
+    parameters:
+      - $ref: "#/components/parameters/Id"
+    post:
+      tags: [Pemeriksaan]
+      summary: Catat diagnosis (DOKTER pemeriksa)
+      description: Hanya setelah TTV, oleh dokter yang ditunjuk saat pendaftaran. Status berubah menjadi EXAMINED.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/CreateDiagnosisRequest" }
+      responses:
+        "201":
+          description: Diagnosis tercatat.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/Envelope"
+                  - type: object
+                    properties:
+                      data: { $ref: "#/components/schemas/Diagnosis" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+
+  /visits/{id}/prescriptions:
+    servers:
+      - url: http://localhost:8083/api/v1
+        description: medical-svc
+    parameters:
+      - $ref: "#/components/parameters/Id"
+    post:
+      tags: [Pemeriksaan]
+      summary: Terbitkan resep (DOKTER pemeriksa)
+      description: Hanya setelah diagnosis. Status kunjungan berubah menjadi COMPLETED.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/CreatePrescriptionRequest" }
+      responses:
+        "201":
+          description: Resep terbit.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/PrescriptionEnvelope" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+    get:
+      tags: [Pemeriksaan]
+      summary: Lihat resep (DOKTER, APOTEKER)
+      responses:
+        "200":
+          description: Resep beserta daftar obat.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/PrescriptionEnvelope" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+
+  /visits/{id}/fhir:
+    servers:
+      - url: http://localhost:8083/api/v1
+        description: medical-svc
+    parameters:
+      - $ref: "#/components/parameters/Id"
+    get:
+      tags: [SATUSEHAT]
+      summary: Pratinjau rekam medis kunjungan dalam format HL7 FHIR (ADMIN, DOKTER)
+      description: |
+        Menyusun Bundle FHIR tanpa mengirimnya: Patient (NIK dan no BPJS sebagai identifier),
+        Organization, Practitioner, Location, Encounter, Observation (TTV, kode LOINC),
+        Condition (ICD-10), dan MedicationRequest. Bisa dipakai pada status kunjungan apa pun;
+        resource yang datanya belum ada (misalnya resep) tidak ikut.
+      responses:
+        "200":
+          description: Bundle FHIR.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/Envelope"
+                  - type: object
+                    properties:
+                      data: { $ref: "#/components/schemas/FHIRBundle" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+
+  /visits/{id}/satusehat:
+    servers:
+      - url: http://localhost:8083/api/v1
+        description: medical-svc
+    parameters:
+      - $ref: "#/components/parameters/Id"
+    post:
+      tags: [SATUSEHAT]
+      summary: Kirim kunjungan yang sudah selesai ke SATUSEHAT (ADMIN, DOKTER)
+      description: |
+        Hanya kunjungan berstatus COMPLETED, dan setiap kunjungan hanya bisa terkirim sekali.
+        Langkahnya: minta token OAuth2, cari nomor IHS pasien dari NIK (GET), lalu kirim Bundle (POST).
+        Di laptop, SATUSEHAT diganti simulator `satusehat-sim` di port 8085.
+      responses:
+        "201":
+          description: Terkirim.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/Envelope"
+                  - type: object
+                    properties:
+                      data: { $ref: "#/components/schemas/SatusehatResult" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409":
+          description: Kunjungan belum COMPLETED, sudah pernah dikirim, atau sedang dikirim.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorResponse" }
+        "422":
+          description: "Pasien belum terdaftar di SATUSEHAT (simulator: NIK berawalan 99)."
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorResponse" }
+        "502":
+          description: SATUSEHAT menolak data atau memberi jawaban yang tidak valid.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorResponse" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+
+  /notifications/stream:
+    servers:
+      - url: http://localhost:8084/api/v1
+        description: notification-svc
+    get:
+      tags: [Notifikasi]
+      summary: Berlangganan notifikasi real-time (Server-Sent Events)
+      description: |
+        Koneksi dibiarkan terbuka. Server mengirim event `connected` di awal, lalu event
+        `notification` setiap ada kejadian di Puskesmas yang sama dengan token
+        (VISIT_REGISTERED, TTV_DONE, VISIT_EXAMINED, MEDICAL_RECORD_FINALIZED).
+        Komentar `: ping` dikirim tiap 15 detik; server menutup koneksi setelah 30 menit.
+
+        Swagger UI tidak bisa menampilkan stream; coba lewat Postman atau
+        `curl -N -H "Authorization: Bearer <token>" http://localhost:8084/api/v1/notifications/stream`.
+      responses:
+        "200":
+          description: Stream event.
+          content:
+            text/event-stream:
+              schema:
+                type: string
+                example: |
+                  event:connected
+                  data:{"message":"terhubung ke notifikasi Puskesmas"}
+
+                  event:notification
+                  data:{"event":"VISIT_REGISTERED","message":"Pasien baru terdaftar dengan nomor antrean A-001","visit_id":"...","queue_code":"A-001","created_at":"..."}
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: Token dari `POST /auth/login`, berlaku 2 jam.
+
+  parameters:
+    Id:
+      name: id
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
+    Page:
+      name: page
+      in: query
+      schema: { type: integer, minimum: 1, default: 1 }
+    Limit:
+      name: limit
+      in: query
+      schema: { type: integer, minimum: 1, maximum: 100, default: 10 }
+    TenantHeader:
+      name: X-Tenant-ID
+      in: header
+      required: false
+      description: Opsional. Jika dikirim harus sama dengan tenant di token, kalau tidak 403.
+      schema: { type: string, format: uuid }
+
+  requestBodies:
+    SearchBPJS:
+      required: true
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [no_bpjs]
+            properties:
+              no_bpjs: { type: string, pattern: "^[0-9]{13}$", example: "0001234567877" }
+
+  responses:
+    BadRequest:
+      description: Input tidak valid.
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/ErrorResponse" }
+          example: { success: false, message: validasi input gagal, errors: "NIK harus terdiri dari tepat 16 digit angka" }
+    Unauthorized:
+      description: Belum login, token salah, atau token kedaluwarsa.
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/ErrorResponse" }
+          example: { success: false, message: autentikasi diperlukan, errors: token tidak valid atau kedaluwarsa }
+    Forbidden:
+      description: Sudah login, tetapi role tidak berhak atau X-Tenant-ID milik Puskesmas lain.
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/ErrorResponse" }
+          example: { success: false, message: role anda tidak memiliki izin untuk aksi ini }
+    NotFound:
+      description: Data tidak ada, atau milik Puskesmas lain.
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/ErrorResponse" }
+          example: { success: false, message: data tidak ditemukan, errors: pasien tidak ditemukan }
+    Conflict:
+      description: Data ganda atau urutan alur salah (misalnya diagnosis sebelum TTV).
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/ErrorResponse" }
+          example: { success: false, message: konflik data, errors: pemeriksaan TTV belum dilakukan }
+    Unavailable:
+      description: Service lain, database, atau MinIO sedang tidak tersedia.
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/ErrorResponse" }
+          example: { success: false, message: "layanan pendukung sedang tidak tersedia, coba lagi" }
+
+  schemas:
+    Envelope:
+      type: object
+      required: [success, message]
+      properties:
+        success: { type: boolean, example: true }
+        message: { type: string }
+    PaginatedEnvelope:
+      allOf:
+        - $ref: "#/components/schemas/Envelope"
+        - type: object
+          properties:
+            meta: { $ref: "#/components/schemas/PaginationMeta" }
+    PaginationMeta:
+      type: object
+      properties:
+        page: { type: integer, example: 1 }
+        limit: { type: integer, example: 10 }
+        total: { type: integer, example: 42 }
+        total_pages: { type: integer, example: 5 }
+    ErrorResponse:
+      type: object
+      required: [success, message]
+      properties:
+        success: { type: boolean, example: false }
+        message: { type: string }
+        errors:
+          description: Rincian kesalahan. Tidak pernah berisi pesan SQL.
+          type: string
+
+    LoginRequest:
+      type: object
+      required: [username, password]
+      properties:
+        username: { type: string, example: loket_menteng }
+        password: { type: string, format: password, example: Puskesmas123! }
+    LoginResponse:
+      type: object
+      properties:
+        access_token: { type: string }
+        token_type: { type: string, example: Bearer }
+        expires_at: { type: string, format: date-time }
+        role: { $ref: "#/components/schemas/Role" }
+        tenant_id: { type: string, format: uuid }
+    Role:
+      type: string
+      enum: [ADMIN, PETUGAS, PERAWAT, DOKTER, APOTEKER]
+
+    CreateUserRequest:
+      type: object
+      required: [username, email, password, role]
+      properties:
+        username:
+          type: string
+          pattern: "^[a-z0-9_.]{3,40}$"
+          description: Huruf kecil, angka, titik, dan garis bawah.
+          example: bidan_menteng
+        email: { type: string, format: email, maxLength: 150, example: bidan@puskesmas.local }
+        password: { type: string, format: password, minLength: 8, maxLength: 72 }
+        role: { $ref: "#/components/schemas/Role" }
+    User:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        tenant_id: { type: string, format: uuid }
+        username: { type: string }
+        email: { type: string }
+        role: { $ref: "#/components/schemas/Role" }
+        is_active: { type: boolean }
+        photo_url:
+          type: string
+          description: Hanya ada jika foto sudah diunggah.
+          example: /api/v1/users/a1000001-0000-4000-8000-000000000003/photo
+        created_at: { type: string, format: date-time }
+    UserEnvelope:
+      allOf:
+        - $ref: "#/components/schemas/Envelope"
+        - type: object
+          properties:
+            data: { $ref: "#/components/schemas/User" }
+
+    Tenant:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        code: { type: string }
+        name: { type: string }
+        is_active: { type: boolean }
+
+    CreatePatientRequest:
+      type: object
+      required: [nik, full_name, birth_date, gender, no_bpjs]
+      properties:
+        nik: { type: string, pattern: "^[0-9]{16}$", example: "3171012501950077" }
+        full_name: { type: string, minLength: 3, maxLength: 150, example: Pasien Uji }
+        birth_date: { type: string, format: date, description: "YYYY-MM-DD, tidak boleh di masa depan", example: "1995-01-25" }
+        gender: { type: string, enum: [L, P] }
+        no_bpjs: { type: string, pattern: "^[0-9]{13}$", example: "0001234567877" }
+        phone: { type: string, maxLength: 20 }
+        address: { type: string, maxLength: 500 }
+    UpdatePatientRequest:
+      type: object
+      required: [full_name, birth_date, gender]
+      properties:
+        nik: { type: string, pattern: "^[0-9]{16}$" }
+        no_bpjs: { type: string, pattern: "^[0-9]{13}$" }
+        full_name: { type: string, minLength: 3, maxLength: 150, example: Pasien Uji }
+        birth_date: { type: string, format: date, example: "1995-01-25" }
+        gender: { type: string, enum: [L, P] }
+        phone: { type: string, maxLength: 20, example: "081200001111" }
+        address: { type: string, maxLength: 500 }
+        bpjs_active: { type: boolean, description: Tidak dikirim berarti tidak diubah. }
+    Patient:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        tenant_id: { type: string, format: uuid }
+        nik_masked: { type: string, example: "3171********0077" }
+        no_bpjs_masked: { type: string, example: "0001*****7877" }
+        bpjs_active: { type: boolean }
+        gender: { type: string, enum: [L, P] }
+        full_name: { type: string }
+        birth_date: { type: string, format: date }
+        phone: { type: string }
+        address: { type: string }
+        created_at: { type: string, format: date-time }
+    PatientEnvelope:
+      allOf:
+        - $ref: "#/components/schemas/Envelope"
+        - type: object
+          properties:
+            data: { $ref: "#/components/schemas/Patient" }
+
+    Clinic:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        tenant_id: { type: string, format: uuid }
+        code: { type: string }
+        name: { type: string }
+        description: { type: string }
+        is_active: { type: boolean }
+        created_at: { type: string, format: date-time }
+    Doctor:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        tenant_id: { type: string, format: uuid }
+        clinic_id: { type: string, format: uuid }
+        clinic_code: { type: string }
+        clinic_name: { type: string }
+        sip_number: { type: string }
+        full_name: { type: string }
+        specialization: { type: string }
+        is_active: { type: boolean }
+        created_at: { type: string, format: date-time }
+
+    AuditLog:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        tenant_id: { type: string, format: uuid }
+        actor_id: { type: string, format: uuid }
+        actor_role: { $ref: "#/components/schemas/Role" }
+        action: { type: string, example: CREATE_PATIENT }
+        entity_type: { type: string, example: patient }
+        entity_id: { type: string, format: uuid }
+        detail: { type: object, additionalProperties: true }
+        correlation_id: { type: string }
+        created_at: { type: string, format: date-time }
+
+    VisitStatus:
+      type: string
+      enum: [REGISTERED, TTV_DONE, EXAMINED, COMPLETED]
+    CreateVisitRequest:
+      type: object
+      required: [patient_id, clinic_id, doctor_id]
+      properties:
+        patient_id: { type: string, format: uuid }
+        clinic_id: { type: string, format: uuid, example: c1000001-0000-4000-8000-000000000001 }
+        doctor_id: { type: string, format: uuid, example: d1000001-0000-4000-8000-000000000001 }
+    Visit:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        tenant_id: { type: string, format: uuid }
+        patient_id: { type: string, format: uuid }
+        clinic_id: { type: string, format: uuid }
+        doctor_id: { type: string, format: uuid }
+        visit_date: { type: string, format: date }
+        status: { $ref: "#/components/schemas/VisitStatus" }
+        queue_number: { type: integer, example: 1 }
+        queue_code: { type: string, example: A-001 }
+        queue_status: { type: string, example: WAITING }
+        created_at: { type: string, format: date-time }
+    CreateVitalSignRequest:
+      type: object
+      required: [chief_complaint, systolic_bp, diastolic_bp, temperature_c, weight_kg, height_cm]
+      properties:
+        chief_complaint: { type: string, maxLength: 1000, example: Batuk dan demam }
+        systolic_bp: { type: integer, example: 120 }
+        diastolic_bp: { type: integer, example: 80 }
+        temperature_c: { type: number, minimum: 30, maximum: 45, example: 38.2 }
+        weight_kg: { type: number, example: 65 }
+        height_cm: { type: number, example: 170 }
+    VitalSign:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        chief_complaint: { type: string }
+        systolic_bp: { type: integer }
+        diastolic_bp: { type: integer }
+        temperature_c: { type: number }
+        weight_kg: { type: number }
+        height_cm: { type: number }
+        created_at: { type: string, format: date-time }
+    VisitDetailEnvelope:
+      allOf:
+        - $ref: "#/components/schemas/Envelope"
+        - type: object
+          properties:
+            data:
+              allOf:
+                - $ref: "#/components/schemas/Visit"
+                - type: object
+                  properties:
+                    vital_signs:
+                      allOf:
+                        - $ref: "#/components/schemas/VitalSign"
+                      nullable: true
+
+    CreateDiagnosisRequest:
+      type: object
+      required: [doctor_id, anamnesis, icd10_code, diagnosis_notes]
+      properties:
+        doctor_id: { type: string, format: uuid, example: d1000001-0000-4000-8000-000000000001 }
+        anamnesis: { type: string, maxLength: 2000, example: Batuk dan demam 2 hari }
+        icd10_code: { type: string, maxLength: 10, description: "Contoh: J00 atau A09.9", example: J00 }
+        diagnosis_notes: { type: string, maxLength: 2000, example: Batuk pilek biasa }
+        treatment_plan: { type: string, maxLength: 2000 }
+    Diagnosis:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        visit_id: { type: string, format: uuid }
+        visit_status: { $ref: "#/components/schemas/VisitStatus" }
+        doctor_id: { type: string, format: uuid }
+        anamnesis: { type: string }
+        icd10_code: { type: string }
+        diagnosis_notes: { type: string }
+        treatment_plan: { type: string }
+        created_at: { type: string, format: date-time }
+    CreatePrescriptionRequest:
+      type: object
+      required: [doctor_id, items]
+      properties:
+        doctor_id: { type: string, format: uuid, example: d1000001-0000-4000-8000-000000000001 }
+        items:
+          type: array
+          minItems: 1
+          maxItems: 50
+          items:
+            type: object
+            required: [medicine_name, dosage, frequency, quantity]
+            properties:
+              medicine_name: { type: string, maxLength: 150, example: Paracetamol }
+              dosage: { type: string, maxLength: 100, example: 500 mg }
+              frequency: { type: string, maxLength: 100, example: 3x sehari }
+              quantity: { type: integer, minimum: 1, maximum: 10000, example: 10 }
+    Prescription:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        visit_id: { type: string, format: uuid }
+        visit_status: { $ref: "#/components/schemas/VisitStatus" }
+        doctor_id: { type: string, format: uuid }
+        status: { type: string, example: ISSUED }
+        items:
+          type: array
+          items:
+            type: object
+            properties:
+              medicine_name: { type: string }
+              dosage: { type: string }
+              frequency: { type: string }
+              quantity: { type: integer }
+        created_at: { type: string, format: date-time }
+    PrescriptionEnvelope:
+      allOf:
+        - $ref: "#/components/schemas/Envelope"
+        - type: object
+          properties:
+            data: { $ref: "#/components/schemas/Prescription" }
+    FHIRBundle:
+      type: object
+      description: Bundle HL7 FHIR R4 bertipe transaction.
+      properties:
+        resourceType: { type: string, example: Bundle }
+        type: { type: string, example: transaction }
+        entry:
+          type: array
+          items:
+            type: object
+            properties:
+              fullUrl: { type: string, example: "urn:uuid:3f1c..." }
+              resource:
+                type: object
+                additionalProperties: true
+                description: Patient, Organization, Practitioner, Location, Encounter, Observation, Condition, atau MedicationRequest.
+              request:
+                type: object
+                properties:
+                  method: { type: string, example: POST }
+                  url: { type: string, example: Encounter }
+    SatusehatResult:
+      type: object
+      properties:
+        visit_id: { type: string, format: uuid }
+        status: { type: string, example: SENT }
+        patient_ihs: { type: string, example: P02478375538 }
+        encounter_id: { type: string, format: uuid }
+        resource_count: { type: integer, example: 11 }
+        sent_at: { type: string, format: date-time }
+    ImportSummary:
+      type: object
+      properties:
+        total_rows: { type: integer, example: 10 }
+        imported: { type: integer, example: 8 }
+        failed: { type: integer, example: 2 }
+        errors:
+          type: array
+          items:
+            type: object
+            properties:
+              line: { type: integer, example: 4 }
+              nik: { type: string, example: "3171********0003" }
+              message: { type: string, example: "NIK harus terdiri dari tepat 16 digit angka" }
+        errors_truncated: { type: boolean, description: "true jika error lebih dari 100 dan sisanya tidak ditampilkan" }
+        workers: { type: integer, example: 8 }
+        duration_ms: { type: integer, example: 1250 }

@@ -1,0 +1,96 @@
+syntax = "proto3";
+
+package master.v1;
+
+option go_package = "GoLang/internal/pb/masterv1;masterv1";
+
+// MasterService dijalankan master-svc dan dipanggil visit-svc serta medical-svc.
+service MasterService {
+  // CheckRegistration memeriksa pasien, BPJS, dan dokter sebelum kunjungan didaftarkan.
+  rpc CheckRegistration(CheckRegistrationRequest) returns (CheckRegistrationResponse);
+  // GetEncounterParties mengambil Puskesmas, pasien, dokter, dan poli satu kunjungan untuk pemetaan FHIR.
+  rpc GetEncounterParties(GetEncounterPartiesRequest) returns (GetEncounterPartiesResponse);
+  // GetReportNames mengambil nama Puskesmas, pasien, dokter, dan poli untuk laporan kunjungan PDF.
+  rpc GetReportNames(GetReportNamesRequest) returns (GetReportNamesResponse);
+}
+
+// Tenant tidak ada di sini karena dikirim lewat metadata x-tenant-id.
+message CheckRegistrationRequest {
+  string patient_id = 1;
+  string doctor_id = 2;
+  string clinic_id = 3;
+}
+
+message CheckRegistrationResponse {
+  bool patient_exists = 1;
+  bool bpjs_active = 2;
+  string no_bpjs_masked = 3;
+  bool doctor_in_clinic = 4;
+}
+
+message GetEncounterPartiesRequest {
+  string patient_id = 1;
+  string doctor_id = 2;
+  string clinic_id = 3;
+}
+
+// Berisi NIK dan nomor BPJS asli, hanya untuk dikirim ke SATUSEHAT. Jangan dicatat ke log.
+message GetEncounterPartiesResponse {
+  Organization organization = 1;
+  Patient patient = 2;
+  Practitioner practitioner = 3;
+  Location location = 4;
+}
+
+message Organization {
+  string id = 1;
+  string code = 2;
+  string name = 3;
+}
+
+message Patient {
+  string id = 1;
+  string nik = 2;
+  string no_bpjs = 3;
+  string full_name = 4;
+  string gender = 5;     // L atau P
+  string birth_date = 6; // YYYY-MM-DD
+}
+
+message Practitioner {
+  string id = 1;
+  string full_name = 2;
+  string sip_number = 3;
+}
+
+message Location {
+  string id = 1;
+  string code = 2;
+  string name = 3;
+}
+
+// Daftar ID yang muncul di laporan. Masing-masing dibatasi master-svc agar request tidak bisa dibuat raksasa.
+message GetReportNamesRequest {
+  repeated string patient_ids = 1;
+  repeated string doctor_ids = 2;
+  repeated string clinic_ids = 3;
+}
+
+// NIK sudah disamarkan oleh master-svc: NIK asli tidak pernah dikirim untuk keperluan laporan.
+message GetReportNamesResponse {
+  string puskesmas_name = 1;
+  repeated ReportPatient patients = 2;
+  repeated NamedItem doctors = 3;
+  repeated NamedItem clinics = 4;
+}
+
+message ReportPatient {
+  string id = 1;
+  string full_name = 2;
+  string nik_masked = 3;
+}
+
+message NamedItem {
+  string id = 1;
+  string name = 2;
+}

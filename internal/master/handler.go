@@ -2,10 +2,10 @@ package master
 
 import (
 	"GoLang/pkg/middleware"
+	"GoLang/pkg/request"
 	"GoLang/pkg/response"
 	"GoLang/pkg/validator"
 	"errors"
-	"log"
 	"net/http"
 
 	"github.com/gin-gonic/gin"
@@ -36,7 +36,7 @@ func (h *Handler) GetCurrentTenant(c *gin.Context) {
 // ValidateBPJS menangani POST /api/v1/patients/validate-bpjs.
 func (h *Handler) ValidateBPJS(c *gin.Context) {
 	var req ValidateBPJSRequest
-	if !bindJSON(c, &req) {
+	if !request.BindJSON(c, &req) {
 		return
 	}
 
@@ -52,7 +52,7 @@ func (h *Handler) ValidateBPJS(c *gin.Context) {
 // RegisterPatient menangani POST /api/v1/patients.
 func (h *Handler) RegisterPatient(c *gin.Context) {
 	var req CreatePatientRequest
-	if !bindJSON(c, &req) {
+	if !request.BindJSON(c, &req) {
 		return
 	}
 
@@ -96,7 +96,7 @@ func (h *Handler) ListPatients(c *gin.Context) {
 // SearchPatientByNIK menangani POST /api/v1/patients/search (NIK di JSON body, No PII in URL).
 func (h *Handler) SearchPatientByNIK(c *gin.Context) {
 	var req SearchPatientRequest
-	if !bindJSON(c, &req) {
+	if !request.BindJSON(c, &req) {
 		return
 	}
 
@@ -112,7 +112,7 @@ func (h *Handler) SearchPatientByNIK(c *gin.Context) {
 // SearchPatientByBPJS menangani POST /api/v1/patients/search-bpjs dan /api/v1/master/patients/search-bpjs.
 func (h *Handler) SearchPatientByBPJS(c *gin.Context) {
 	var req SearchBPJSRequest
-	if !bindJSON(c, &req) {
+	if !request.BindJSON(c, &req) {
 		return
 	}
 
@@ -139,7 +139,7 @@ func (h *Handler) GetPatientByID(c *gin.Context) {
 // UpdatePatient menangani PUT /api/v1/patients/:id.
 func (h *Handler) UpdatePatient(c *gin.Context) {
 	var req UpdatePatientRequest
-	if !bindJSON(c, &req) {
+	if !request.BindJSON(c, &req) {
 		return
 	}
 
@@ -155,7 +155,7 @@ func (h *Handler) UpdatePatient(c *gin.Context) {
 // CreateClinic menangani POST /api/v1/clinics.
 func (h *Handler) CreateClinic(c *gin.Context) {
 	var req CreateClinicRequest
-	if !bindJSON(c, &req) {
+	if !request.BindJSON(c, &req) {
 		return
 	}
 
@@ -193,7 +193,7 @@ func (h *Handler) ListClinics(c *gin.Context) {
 // CreateDoctor menangani POST /api/v1/doctors.
 func (h *Handler) CreateDoctor(c *gin.Context) {
 	var req CreateDoctorRequest
-	if !bindJSON(c, &req) {
+	if !request.BindJSON(c, &req) {
 		return
 	}
 
@@ -266,7 +266,7 @@ func handleServiceError(c *gin.Context, err error) {
 		response.Error(c, http.StatusNotFound, "data tidak ditemukan", err.Error())
 	default:
 		// Catat detail error di log server, namun jangan bocorkan pesan SQL/DB ke client (OWASP API8:2023).
-		log.Printf("[ERROR] %s %s: %v", c.Request.Method, c.Request.URL.Path, err)
+		middleware.LogError(c.Request.Context(), "http_error", err)
 		response.Error(c, http.StatusInternalServerError, "terjadi kesalahan pada server", nil)
 	}
 }

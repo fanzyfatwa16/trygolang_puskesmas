@@ -6,3 +6,6 @@
 __debug_bin*
 *.test
 *.out
+
+# File CSV besar hasil scripts/gencsv
+/pasien_*.csv

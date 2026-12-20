@@ -1,4 +1,5 @@
-package master
+// Package request berisi helper pembacaan body request yang dipakai semua modul.
+package request
 
 import (
 	"GoLang/pkg/response"
@@ -23,8 +24,8 @@ func init() {
 	}
 }
 
-// bindJSON mengikat body ke DTO dan langsung menulis 400 jika JSON rusak atau melanggar tag binding.
-func bindJSON(c *gin.Context, dst interface{}) bool {
+// BindJSON mengikat body ke DTO dan langsung menulis 400 jika JSON rusak atau melanggar tag binding.
+func BindJSON(c *gin.Context, dst interface{}) bool {
 	err := c.ShouldBindJSON(dst)
 	if err == nil {
 		return true
@@ -50,12 +51,19 @@ func bindingMessage(fe playground.FieldError) string {
 	case "required":
 		return fe.Field() + " wajib diisi"
 	case "min":
-		return fmt.Sprintf("%s minimal %s karakter", fe.Field(), fe.Param())
+		return fmt.Sprintf("%s minimal %s %s", fe.Field(), fe.Param(), unit(fe))
 	case "max":
-		return fmt.Sprintf("%s maksimal %s karakter", fe.Field(), fe.Param())
+		return fmt.Sprintf("%s maksimal %s %s", fe.Field(), fe.Param(), unit(fe))
 	case "oneof":
 		return fmt.Sprintf("%s harus salah satu dari: %s", fe.Field(), strings.ReplaceAll(fe.Param(), " ", ", "))
 	default:
 		return fe.Field() + " tidak valid"
 	}
+}
+
+func unit(fe playground.FieldError) string {
+	if fe.Kind() == reflect.Slice {
+		return "item"
+	}
+	return "karakter"
 }

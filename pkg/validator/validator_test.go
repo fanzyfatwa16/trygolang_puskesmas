@@ -131,3 +131,34 @@ func TestValidateUUID(t *testing.T) {
 		t.Fatalf("expected ErrInvalidUUID, got %v", err)
 	}
 }
+
+func TestValidateReportDateRange(t *testing.T) {
+	cases := []struct {
+		name, start, end string
+		ok               bool
+	}{
+		{"satu hari", "2026-12-20", "2026-12-20", true},
+		{"satu bulan penuh (31 hari)", "2026-12-01", "2026-12-31", true},
+		{"Februari kabisat", "2028-02-01", "2028-02-29", true},
+		{"spasi dirapikan", " 2026-12-01 ", "2026-12-05 ", true},
+		{"32 hari", "2026-12-01", "2027-01-01", false},
+		{"setahun", "2026-01-01", "2026-12-31", false},
+		{"akhir sebelum awal", "2026-12-20", "2026-12-19", false},
+		{"start kosong", "", "2026-12-20", false},
+		{"end kosong", "2026-12-01", "", false},
+		{"format DD-MM-YYYY", "01-12-2026", "20-12-2026", false},
+		{"tanggal tidak ada", "2026-02-30", "2026-03-01", false},
+		{"berisi SQL", "2026-12-01' OR '1'='1", "2026-12-20", false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			_, _, err := ValidateReportDateRange(tc.start, tc.end)
+			if (err == nil) != tc.ok {
+				t.Fatalf("err = %v, ok yang diharapkan %v", err, tc.ok)
+			}
+			if err != nil && !errors.Is(err, ErrInvalidReportRange) {
+				t.Fatalf("error harus membungkus ErrInvalidReportRange: %v", err)
+			}
+		})
+	}
+}

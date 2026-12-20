@@ -1,0 +1,9 @@
+# Membuat ulang kode gRPC setelah file .proto berubah: buf generate
+version: v2
+plugins:
+  - local: protoc-gen-go
+    out: .
+    opt: module=GoLang
+  - local: protoc-gen-go-grpc
+    out: .
+    opt: module=GoLang

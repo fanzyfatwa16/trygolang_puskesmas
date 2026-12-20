@@ -235,6 +235,29 @@ func (m *mockDoctorRepo) FindBySIP(_ context.Context, tenantID uuid.UUID, sip st
 	return nil, gorm.ErrRecordNotFound
 }
 
+func (m *mockDoctorRepo) FindByID(_ context.Context, tenantID, id uuid.UUID) (*Doctor, error) {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	for i := range m.items {
+		if m.items[i].TenantID == tenantID && m.items[i].ID == id {
+			d := m.items[i]
+			return &d, nil
+		}
+	}
+	return nil, ErrDoctorNotFound
+}
+
+func (m *mockDoctorRepo) ExistsActiveInClinic(_ context.Context, tenantID, doctorID, clinicID uuid.UUID) (bool, error) {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	for _, d := range m.items {
+		if d.TenantID == tenantID && d.ID == doctorID && d.ClinicID == clinicID && d.IsActive {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
 func (m *mockDoctorRepo) List(_ context.Context, tenantID uuid.UUID, page, limit int) ([]Doctor, int64, error) {
 	m.mu.RLock()
 	defer m.mu.RUnlock()

@@ -1,22 +1,183 @@
+# Menjalankan PostgreSQL, MinIO, 4 microservice, dan simulator SATUSEHAT:
+#   docker compose up -d --build
+# Versi lama (semua jadi satu di port 8080):
+#   docker compose --profile monolith up -d --build api
+#
+# Port hanya dibuka di 127.0.0.1, jadi tidak bisa diakses dari komputer lain di jaringan.
+# Port gRPC 9081/9082 dibuka untuk latihan di Postman; antar-container tetap lewat jaringan internal Docker.
+# MinIO: port 9000 untuk API (dipakai master-svc), 9001 untuk halaman web di http://localhost:9001.
+
+x-service: &service
+  build: .
+  image: puskesmas-api:local
+  restart: unless-stopped
+  depends_on:
+    postgres:
+      condition: service_healthy
+
+x-env: &env
+  APP_ENV: ${APP_ENV:-development}
+  # Di dalam Docker, database dan service lain diakses lewat nama service, bukan localhost
+  DB_DSN: ""
+  DB_HOST: postgres
+  DB_PORT: "5432"
+  DB_USER: ${DB_USER:-postgres}
+  DB_PASSWORD: ${DB_PASSWORD:-postgres}
+  DB_NAME: ${DB_NAME:-puskesmas}
+  DB_SSLMODE: disable
+  JWT_SECRET: ${JWT_SECRET:?JWT_SECRET wajib diisi di file .env}
+  INTERNAL_SERVICE_KEY: ${INTERNAL_SERVICE_KEY:?INTERNAL_SERVICE_KEY wajib diisi di file .env}
+  MASTER_GRPC_ADDR: master-svc:9081
+  VISIT_GRPC_ADDR: visit-svc:9082
+  NOTIFICATION_GRPC_ADDR: notification-svc:9084
+
 services:
   postgres:
-    image: postgres:16-alpine
+    image: postgres:18-alpine
     container_name: puskesmas-postgres
     environment:
       POSTGRES_DB: ${DB_NAME:-puskesmas}
       POSTGRES_USER: ${DB_USER:-postgres}
       POSTGRES_PASSWORD: ${DB_PASSWORD:-postgres}
     ports:
-      - "${DB_PORT:-5432}:5432"
+      - "127.0.0.1:${DB_PORT:-5432}:5432"
     volumes:
-      - postgres_data:/var/lib/postgresql/data
-      - ./migrations/001_init_master.sql:/docker-entrypoint-initdb.d/001_init_master.sql:ro
-      - ./migrations/002_seed_master.sql:/docker-entrypoint-initdb.d/002_seed_master.sql:ro
+      - postgres_data:/var/lib/postgresql
+      # Semua file migrasi dijalankan berurutan saat volume database masih kosong
+      - ./migrations:/docker-entrypoint-initdb.d:ro
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U ${DB_USER:-postgres} -d ${DB_NAME:-puskesmas}"]
+      test: [ "CMD-SHELL", "pg_isready -U ${DB_USER:-postgres} -d ${DB_NAME:-puskesmas}" ]
       interval: 5s
       timeout: 5s
+      retries: 10
+
+  # Penyimpanan foto. Image-nya di-build dari docker/minio/Dockerfile karena MinIO tidak lagi menerbitkan image.
+  # Build pertama butuh beberapa menit.
+  minio:
+    build: docker/minio
+    image: puskesmas-minio:local
+    container_name: puskesmas-minio
+    command: [ "server", "/data", "--console-address", ":9001" ]
+    environment:
+      MINIO_ROOT_USER: ${MINIO_ACCESS_KEY:?MINIO_ACCESS_KEY wajib diisi di file .env}
+      MINIO_ROOT_PASSWORD: ${MINIO_SECRET_KEY:?MINIO_SECRET_KEY wajib diisi di file .env}
+    ports:
+      - "127.0.0.1:9000:9000"
+      - "127.0.0.1:9001:9001"
+    volumes:
+      - minio_data:/data
+    healthcheck:
+      test: [ "CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:9000/minio/health/live" ]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  master-svc:
+    <<: *service
+    container_name: master-svc
+    command: [ "master-svc" ]
+    depends_on:
+      postgres:
+        condition: service_healthy
+      minio:
+        condition: service_healthy
+    environment:
+      <<: *env
+      MASTER_SVC_PORT: "8081"
+      MINIO_ENDPOINT: minio:9000
+      MINIO_ACCESS_KEY: ${MINIO_ACCESS_KEY:?MINIO_ACCESS_KEY wajib diisi di file .env}
+      MINIO_SECRET_KEY: ${MINIO_SECRET_KEY:?MINIO_SECRET_KEY wajib diisi di file .env}
+      MINIO_BUCKET: ${MINIO_BUCKET:-puskesmas}
+    ports:
+      - "127.0.0.1:8081:8081"
+      - "127.0.0.1:9081:9081"
+    healthcheck: &health
+      test: [ "CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8081/api/v1/health" ]
+      interval: 10s
+      timeout: 5s
       retries: 5
+      start_period: 10s
+
+  visit-svc:
+    <<: *service
+    container_name: visit-svc
+    command: [ "visit-svc" ]
+    environment:
+      <<: *env
+      VISIT_SVC_PORT: "8082"
+    ports:
+      - "127.0.0.1:8082:8082"
+      - "127.0.0.1:9082:9082"
+    healthcheck:
+      <<: *health
+      test: [ "CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8082/api/v1/health" ]
+
+  medical-svc:
+    <<: *service
+    container_name: medical-svc
+    command: [ "medical-svc" ]
+    environment:
+      <<: *env
+      MEDICAL_SVC_PORT: "8083"
+      # Di Docker, SATUSEHAT diganti simulator satusehat-sim. Untuk SATUSEHAT asli, isi alamat https resminya.
+      SATUSEHAT_BASE_URL: ${SATUSEHAT_DOCKER_URL:-http://satusehat-sim:8085}
+      SATUSEHAT_ALLOWED_HOSTS: satusehat-sim
+      SATUSEHAT_CLIENT_ID: ${SATUSEHAT_CLIENT_ID:-puskesmas-menteng}
+      SATUSEHAT_CLIENT_SECRET: ${SATUSEHAT_CLIENT_SECRET:?SATUSEHAT_CLIENT_SECRET wajib diisi di file .env}
+    ports:
+      - "127.0.0.1:8083:8083"
+    healthcheck:
+      <<: *health
+      test: [ "CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8083/api/v1/health" ]
+
+  # Notifikasi real-time (SSE). Tidak memakai database; menerima event dari visit-svc dan medical-svc lewat gRPC.
+  notification-svc:
+    <<: *service
+    container_name: notification-svc
+    command: [ "notification-svc" ]
+    environment:
+      <<: *env
+      NOTIFICATION_SVC_PORT: "8084"
+    ports:
+      - "127.0.0.1:8084:8084"
+      - "127.0.0.1:9084:9084"
+    healthcheck:
+      <<: *health
+      test: [ "CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8084/api/v1/health" ]
+
+  # Tiruan API SATUSEHAT untuk latihan. Tidak memakai database dan tidak boleh jalan di production.
+  satusehat-sim:
+    build: .
+    image: puskesmas-api:local
+    restart: unless-stopped
+    container_name: satusehat-sim
+    command: [ "satusehat-sim" ]
+    environment:
+      APP_ENV: ${APP_ENV:-development}
+      SATUSEHAT_SIM_PORT: "8085"
+      SATUSEHAT_CLIENT_ID: ${SATUSEHAT_CLIENT_ID:-puskesmas-menteng}
+      SATUSEHAT_CLIENT_SECRET: ${SATUSEHAT_CLIENT_SECRET:?SATUSEHAT_CLIENT_SECRET wajib diisi di file .env}
+    ports:
+      - "127.0.0.1:8085:8085"
+    healthcheck:
+      <<: *health
+      test: [ "CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8085/health" ]
+
+  # Versi semua jadi satu dari Hari 1-2, hanya jalan jika diminta dengan --profile monolith
+  api:
+    <<: *service
+    container_name: puskesmas-api
+    profiles: [ "monolith" ]
+    command: [ "api" ]
+    environment:
+      <<: *env
+      PORT: "8080"
+    ports:
+      - "127.0.0.1:${PORT:-8080}:8080"
+    healthcheck:
+      <<: *health
+      test: [ "CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/api/v1/health" ]
 
 volumes:
   postgres_data:
+  minio_data:

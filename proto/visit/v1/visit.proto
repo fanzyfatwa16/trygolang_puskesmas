@@ -1,0 +1,60 @@
+syntax = "proto3";
+
+package visit.v1;
+
+option go_package = "GoLang/internal/pb/visitv1;visitv1";
+
+// VisitService dijalankan visit-svc dan dipanggil medical-svc.
+service VisitService {
+  // GetVisitState menjawab status kunjungan dan dokter yang ditugaskan.
+  rpc GetVisitState(GetVisitStateRequest) returns (GetVisitStateResponse);
+  // UpdateVisitStatus memajukan status kunjungan sesuai urutan alur.
+  rpc UpdateVisitStatus(UpdateVisitStatusRequest) returns (UpdateVisitStatusResponse);
+  // GetVisitRecord mengambil kunjungan beserta TTV-nya untuk pemetaan FHIR.
+  rpc GetVisitRecord(GetVisitRecordRequest) returns (GetVisitRecordResponse);
+}
+
+message GetVisitStateRequest {
+  string visit_id = 1;
+}
+
+message GetVisitStateResponse {
+  string status = 1;
+  string doctor_id = 2;
+}
+
+message UpdateVisitStatusRequest {
+  string visit_id = 1;
+  string status = 2;
+}
+
+message UpdateVisitStatusResponse {
+  string status = 1;
+}
+
+message GetVisitRecordRequest {
+  string visit_id = 1;
+}
+
+// Waktu memakai format RFC 3339, misalnya 2026-12-18T09:00:00Z.
+message GetVisitRecordResponse {
+  string visit_id = 1;
+  string patient_id = 2;
+  string doctor_id = 3;
+  string clinic_id = 4;
+  string status = 5;
+  string queue_code = 6;
+  string registered_at = 7;
+  string updated_at = 8;
+  VitalSign vital_sign = 9; // kosong jika TTV belum diisi
+}
+
+message VitalSign {
+  string chief_complaint = 1;
+  int32 systolic_bp = 2;
+  int32 diastolic_bp = 3;
+  double temperature_c = 4;
+  double weight_kg = 5;
+  double height_cm = 6;
+  string recorded_at = 7;
+}
