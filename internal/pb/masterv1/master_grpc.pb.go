@@ -21,6 +21,7 @@ const _ = grpc.SupportPackageIsVersion9
 const (
 	MasterService_CheckRegistration_FullMethodName   = "/master.v1.MasterService/CheckRegistration"
 	MasterService_GetEncounterParties_FullMethodName = "/master.v1.MasterService/GetEncounterParties"
+	MasterService_GetReportNames_FullMethodName      = "/master.v1.MasterService/GetReportNames"
 )
 
 // MasterServiceClient is the client API for MasterService service.
@@ -33,6 +34,8 @@ type MasterServiceClient interface {
 	CheckRegistration(ctx context.Context, in *CheckRegistrationRequest, opts ...grpc.CallOption) (*CheckRegistrationResponse, error)
 	// GetEncounterParties mengambil Puskesmas, pasien, dokter, dan poli satu kunjungan untuk pemetaan FHIR.
 	GetEncounterParties(ctx context.Context, in *GetEncounterPartiesRequest, opts ...grpc.CallOption) (*GetEncounterPartiesResponse, error)
+	// GetReportNames mengambil nama Puskesmas, pasien, dokter, dan poli untuk laporan kunjungan PDF.
+	GetReportNames(ctx context.Context, in *GetReportNamesRequest, opts ...grpc.CallOption) (*GetReportNamesResponse, error)
 }
 
 type masterServiceClient struct {
@@ -63,6 +66,16 @@ func (c *masterServiceClient) GetEncounterParties(ctx context.Context, in *GetEn
 	return out, nil
 }
 
+func (c *masterServiceClient) GetReportNames(ctx context.Context, in *GetReportNamesRequest, opts ...grpc.CallOption) (*GetReportNamesResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(GetReportNamesResponse)
+	err := c.cc.Invoke(ctx, MasterService_GetReportNames_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 // MasterServiceServer is the server API for MasterService service.
 // All implementations must embed UnimplementedMasterServiceServer
 // for forward compatibility.
@@ -73,6 +86,8 @@ type MasterServiceServer interface {
 	CheckRegistration(context.Context, *CheckRegistrationRequest) (*CheckRegistrationResponse, error)
 	// GetEncounterParties mengambil Puskesmas, pasien, dokter, dan poli satu kunjungan untuk pemetaan FHIR.
 	GetEncounterParties(context.Context, *GetEncounterPartiesRequest) (*GetEncounterPartiesResponse, error)
+	// GetReportNames mengambil nama Puskesmas, pasien, dokter, dan poli untuk laporan kunjungan PDF.
+	GetReportNames(context.Context, *GetReportNamesRequest) (*GetReportNamesResponse, error)
 	mustEmbedUnimplementedMasterServiceServer()
 }
 
@@ -88,6 +103,9 @@ func (UnimplementedMasterServiceServer) CheckRegistration(context.Context, *Chec
 }
 func (UnimplementedMasterServiceServer) GetEncounterParties(context.Context, *GetEncounterPartiesRequest) (*GetEncounterPartiesResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method GetEncounterParties not implemented")
+}
+func (UnimplementedMasterServiceServer) GetReportNames(context.Context, *GetReportNamesRequest) (*GetReportNamesResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method GetReportNames not implemented")
 }
 func (UnimplementedMasterServiceServer) mustEmbedUnimplementedMasterServiceServer() {}
 func (UnimplementedMasterServiceServer) testEmbeddedByValue()                       {}
@@ -146,6 +164,24 @@ func _MasterService_GetEncounterParties_Handler(srv interface{}, ctx context.Con
 	return interceptor(ctx, in, info, handler)
 }
 
+func _MasterService_GetReportNames_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(GetReportNamesRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(MasterServiceServer).GetReportNames(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: MasterService_GetReportNames_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(MasterServiceServer).GetReportNames(ctx, req.(*GetReportNamesRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 // MasterService_ServiceDesc is the grpc.ServiceDesc for MasterService service.
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
@@ -160,6 +196,10 @@ var MasterService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "GetEncounterParties",
 			Handler:    _MasterService_GetEncounterParties_Handler,
+		},
+		{
+			MethodName: "GetReportNames",
+			Handler:    _MasterService_GetReportNames_Handler,
 		},
 	},
 	Streams:  []grpc.StreamDesc{},

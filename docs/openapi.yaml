@@ -37,6 +37,8 @@ tags:
   - name: Audit
   - name: Kunjungan
     description: visit-svc, port 8082.
+  - name: Laporan
+    description: Laporan PDF (visit-svc, port 8082).
   - name: Pemeriksaan
     description: medical-svc, port 8083.
   - name: SATUSEHAT
@@ -585,7 +587,7 @@ paths:
           description: Saring berdasarkan jenis aksi.
           schema:
             type: string
-            enum: [LOGIN, CREATE_PATIENT, UPDATE_PATIENT, CREATE_VISIT, CREATE_DIAGNOSIS, CREATE_PRESCRIPTION, CREATE_USER, UPLOAD_USER_PHOTO, SEND_SATUSEHAT, IMPORT_PATIENTS]
+            enum: [LOGIN, CREATE_PATIENT, UPDATE_PATIENT, CREATE_VISIT, CREATE_DIAGNOSIS, CREATE_PRESCRIPTION, CREATE_USER, UPLOAD_USER_PHOTO, SEND_SATUSEHAT, IMPORT_PATIENTS, EXPORT_VISIT_REPORT]
       responses:
         "200":
           description: Daftar catatan audit, terbaru lebih dulu.
@@ -602,6 +604,48 @@ paths:
         "400": { $ref: "#/components/responses/BadRequest" }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
+
+  /reports/visits/pdf:
+    servers:
+      - url: http://localhost:8082/api/v1
+        description: visit-svc
+    get:
+      tags: [Laporan]
+      summary: Unduh laporan kunjungan dalam PDF (ADMIN)
+      description: >-
+        Rekap kunjungan satu Puskesmas pada rentang tanggal tertentu: ringkasan per status, rekap per poli,
+        dan tabel detail. NIK pasien disamarkan. Nama pasien, dokter, dan poli diambil dari master-svc
+        lewat gRPC dalam satu panggilan. Setiap unduhan tercatat di audit (EXPORT_VISIT_REPORT).
+      parameters:
+        - name: start_date
+          in: query
+          required: true
+          description: Tanggal awal (YYYY-MM-DD).
+          schema: { type: string, format: date, example: "2026-12-01" }
+        - name: end_date
+          in: query
+          required: true
+          description: Tanggal akhir (YYYY-MM-DD), tidak boleh sebelum start_date. Rentang maksimal 31 hari.
+          schema: { type: string, format: date, example: "2026-12-31" }
+      responses:
+        "200":
+          description: File PDF (A4 landscape).
+          headers:
+            Content-Disposition:
+              description: attachment; filename="laporan-kunjungan_START_END.pdf"
+              schema: { type: string }
+          content:
+            application/pdf:
+              schema: { type: string, format: binary }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "422":
+          description: Lebih dari 10.000 kunjungan pada rentang itu; persempit rentang tanggal.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorResponse" }
+        "503": { $ref: "#/components/responses/Unavailable" }
 
   /visits:
     servers:

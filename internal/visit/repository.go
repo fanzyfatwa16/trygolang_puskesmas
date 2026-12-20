@@ -33,6 +33,7 @@ var (
 // sisi pemakai agar visit tidak meng-import master (mencegah circular import).
 type MasterReader interface {
 	CheckRegistration(ctx context.Context, tenantID, patientID, doctorID, clinicID uuid.UUID) (contract.RegistrationCheck, error)
+	GetReportNames(ctx context.Context, tenantID uuid.UUID, patientIDs, doctorIDs, clinicIDs []uuid.UUID) (contract.ReportNames, error)
 }
 
 // Repository mendefinisikan kontrak penyimpanan kunjungan dan antrean.
@@ -42,6 +43,8 @@ type Repository interface {
 	FindDetail(ctx context.Context, tenantID, visitID uuid.UUID) (*VisitDetail, error)
 	List(ctx context.Context, tenantID uuid.UUID, page, limit int) ([]VisitDetail, int64, error)
 	UpdateStatus(ctx context.Context, tenantID, visitID uuid.UUID, from, to string) error
+	ListForReport(ctx context.Context, tenantID uuid.UUID, start, end time.Time, limit int) ([]ReportRow, error)
+	RecordReportExport(ctx context.Context, tenantID uuid.UUID, detail map[string]any) error
 }
 
 // GormRepository adalah implementasi GORM PostgreSQL untuk Repository.

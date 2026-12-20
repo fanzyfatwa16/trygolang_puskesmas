@@ -1,6 +1,7 @@
 package master
 
 import (
+	"GoLang/internal/contract"
 	"GoLang/internal/pb/masterv1"
 	"GoLang/pkg/grpcx"
 	"GoLang/pkg/middleware"
@@ -19,6 +20,8 @@ var GRPCPolicy = grpcx.Policy{
 	masterv1.MasterService_CheckRegistration_FullMethodName: {middleware.RoleAdmin, middleware.RolePetugas},
 	// Data FHIR berisi NIK dan BPJS asli, hanya untuk role yang boleh melihat atau mengirim rekam medis.
 	masterv1.MasterService_GetEncounterParties_FullMethodName: {middleware.RoleAdmin, middleware.RoleDokter},
+	// Laporan kunjungan hanya untuk ADMIN, sama seperti endpoint PDF-nya.
+	masterv1.MasterService_GetReportNames_FullMethodName: {middleware.RoleAdmin},
 }
 
 // GRPCServer melayani panggilan gRPC dari service lain.
@@ -88,4 +91,50 @@ func (g *GRPCServer) GetEncounterParties(ctx context.Context, req *masterv1.GetE
 		Practitioner: &masterv1.Practitioner{Id: p.Practitioner.ID.String(), FullName: p.Practitioner.FullName, SipNumber: p.Practitioner.SIPNumber},
 		Location:     &masterv1.Location{Id: p.Location.ID.String(), Code: p.Location.Code, Name: p.Location.Name},
 	}, nil
+}
+
+// GetReportNames menjawab nama-nama untuk laporan kunjungan PDF di visit-svc.
+func (g *GRPCServer) GetReportNames(ctx context.Context, req *masterv1.GetReportNamesRequest) (*masterv1.GetReportNamesResponse, error) {
+	lists := [][]string{req.GetPatientIds(), req.GetDoctorIds(), req.GetClinicIds()}
+	parsed := make([][]uuid.UUID, len(lists))
+	for i, raw := range lists {
+		// Batas diperiksa sebelum parsing agar request raksasa tidak sempat diproses.
+		if len(raw) > contract.MaxReportIDs {
+			return nil, status.Error(codes.InvalidArgument, ErrTooManyReportIDs.Error())
+		}
+		parsed[i] = make([]uuid.UUID, 0, len(raw))
+		for _, value := range raw {
+			id, err := validator.ValidateUUID(value)
+			if err != nil {
+				return nil, status.Error(codes.InvalidArgument, err.Error())
+			}
+			parsed[i] = append(parsed[i], id)
+		}
+	}
+
+	names, err := g.svc.GetReportNames(ctx, grpcx.TenantID(ctx), parsed[0], parsed[1], parsed[2])
+	switch {
+	case errors.Is(err, ErrTenantNotFound):
+		return nil, status.Error(codes.NotFound, err.Error())
+	case err != nil:
+		middleware.LogError(ctx, "grpc_error", err)
+		return nil, status.Error(codes.Internal, "terjadi kesalahan pada server")
+	}
+
+	resp := &masterv1.GetReportNamesResponse{
+		PuskesmasName: names.PuskesmasName,
+		Patients:      make([]*masterv1.ReportPatient, 0, len(names.Patients)),
+		Doctors:       make([]*masterv1.NamedItem, 0, len(names.Doctors)),
+		Clinics:       make([]*masterv1.NamedItem, 0, len(names.Clinics)),
+	}
+	for id, p := range names.Patients {
+		resp.Patients = append(resp.Patients, &masterv1.ReportPatient{Id: id.String(), FullName: p.FullName, NikMasked: p.NIKMasked})
+	}
+	for id, name := range names.Doctors {
+		resp.Doctors = append(resp.Doctors, &masterv1.NamedItem{Id: id.String(), Name: name})
+	}
+	for id, name := range names.Clinics {
+		resp.Clinics = append(resp.Clinics, &masterv1.NamedItem{Id: id.String(), Name: name})
+	}
+	return resp, nil
 }

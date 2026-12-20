@@ -10,6 +10,8 @@ service MasterService {
   rpc CheckRegistration(CheckRegistrationRequest) returns (CheckRegistrationResponse);
   // GetEncounterParties mengambil Puskesmas, pasien, dokter, dan poli satu kunjungan untuk pemetaan FHIR.
   rpc GetEncounterParties(GetEncounterPartiesRequest) returns (GetEncounterPartiesResponse);
+  // GetReportNames mengambil nama Puskesmas, pasien, dokter, dan poli untuk laporan kunjungan PDF.
+  rpc GetReportNames(GetReportNamesRequest) returns (GetReportNamesResponse);
 }
 
 // Tenant tidak ada di sini karena dikirim lewat metadata x-tenant-id.
@@ -65,4 +67,30 @@ message Location {
   string id = 1;
   string code = 2;
   string name = 3;
+}
+
+// Daftar ID yang muncul di laporan. Masing-masing dibatasi master-svc agar request tidak bisa dibuat raksasa.
+message GetReportNamesRequest {
+  repeated string patient_ids = 1;
+  repeated string doctor_ids = 2;
+  repeated string clinic_ids = 3;
+}
+
+// NIK sudah disamarkan oleh master-svc: NIK asli tidak pernah dikirim untuk keperluan laporan.
+message GetReportNamesResponse {
+  string puskesmas_name = 1;
+  repeated ReportPatient patients = 2;
+  repeated NamedItem doctors = 3;
+  repeated NamedItem clinics = 4;
+}
+
+message ReportPatient {
+  string id = 1;
+  string full_name = 2;
+  string nik_masked = 3;
+}
+
+message NamedItem {
+  string id = 1;
+  string name = 2;
 }

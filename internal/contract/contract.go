@@ -135,3 +135,21 @@ type VitalSignRecord struct {
 	HeightCm       float64
 	RecordedAt     time.Time
 }
+
+// MaxReportIDs membatasi jumlah ID per jenis dalam satu permintaan nama laporan.
+const MaxReportIDs = 10000
+
+// ReportPatient adalah pasien di laporan kunjungan. NIK sudah disamarkan oleh master.
+type ReportPatient struct {
+	FullName  string
+	NIKMasked string
+}
+
+// ReportNames berisi nama-nama yang dibutuhkan laporan kunjungan. ID yang tidak ditemukan di
+// Puskesmas ini tidak ada di map.
+type ReportNames struct {
+	PuskesmasName string
+	Patients      map[uuid.UUID]ReportPatient
+	Doctors       map[uuid.UUID]string
+	Clinics       map[uuid.UUID]string
+}

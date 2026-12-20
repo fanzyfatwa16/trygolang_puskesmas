@@ -96,15 +96,19 @@ func handleServiceError(c *gin.Context, err error) {
 		errors.Is(err, ErrDoctorNotInClinic),
 		errors.Is(err, ErrBPJSInactive),
 		errors.Is(err, ErrVitalSignOutOfRange),
-		errors.Is(err, ErrEmptyChiefComplaint):
+		errors.Is(err, ErrEmptyChiefComplaint),
+		errors.Is(err, validator.ErrInvalidReportRange):
 		response.Error(c, http.StatusBadRequest, "validasi input gagal", err.Error())
 	case errors.Is(err, ErrPatientNotFound),
-		errors.Is(err, ErrVisitNotFound):
+		errors.Is(err, ErrVisitNotFound),
+		errors.Is(err, contract.ErrMasterDataNotFound):
 		response.Error(c, http.StatusNotFound, "data tidak ditemukan", err.Error())
 	case errors.Is(err, ErrDuplicateVisit),
 		errors.Is(err, ErrVitalSignNotAllowed),
 		errors.Is(err, contract.ErrInvalidTransition):
 		response.Error(c, http.StatusConflict, "konflik data", err.Error())
+	case errors.Is(err, ErrReportTooLarge):
+		response.Error(c, http.StatusUnprocessableEntity, "laporan terlalu besar", err.Error())
 	case errors.Is(err, contract.ErrUnavailable):
 		middleware.LogError(c.Request.Context(), "http_error", err)
 		response.Error(c, http.StatusServiceUnavailable, contract.ErrUnavailable.Error(), nil)
@@ -113,4 +117,17 @@ func handleServiceError(c *gin.Context, err error) {
 		middleware.LogError(c.Request.Context(), "http_error", err)
 		response.Error(c, http.StatusInternalServerError, "terjadi kesalahan pada server", nil)
 	}
+}
+
+// VisitReportPDF menangani GET /api/v1/reports/visits/pdf?start_date=YYYY-MM-DD&end_date=YYYY-MM-DD.
+func (h *Handler) VisitReportPDF(c *gin.Context) {
+	pdf, filename, err := h.svc.VisitReportPDF(c.Request.Context(), middleware.GetTenantID(c), c.Query("start_date"), c.Query("end_date"))
+	if err != nil {
+		handleServiceError(c, err)
+		return
+	}
+	c.Header("Content-Disposition", `attachment; filename="`+filename+`"`)
+	// Berisi data pasien: jangan disimpan di cache browser atau proxy.
+	c.Header("Cache-Control", "no-store")
+	c.Data(http.StatusOK, "application/pdf", pdf)
 }

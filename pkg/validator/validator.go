@@ -140,3 +140,32 @@ func ValidateUUID(raw string) (uuid.UUID, error) {
 	}
 	return parsed, nil
 }
+
+// MaxReportDays membatasi rentang laporan agar satu request tidak bisa menyedot data bertahun-tahun
+// sekaligus (OWASP API4:2023). Dihitung termasuk tanggal awal dan akhir.
+const MaxReportDays = 31
+
+// ErrInvalidReportRange menandakan rentang tanggal laporan tidak valid.
+var ErrInvalidReportRange = errors.New("rentang tanggal laporan tidak valid")
+
+// ValidateReportDateRange memeriksa start_date dan end_date (YYYY-MM-DD): keduanya wajib, end tidak
+// boleh sebelum start, dan rentangnya paling lama MaxReportDays hari.
+func ValidateReportDateRange(rawStart, rawEnd string) (start, end time.Time, err error) {
+	rawStart, rawEnd = strings.TrimSpace(rawStart), strings.TrimSpace(rawEnd)
+	if rawStart == "" || rawEnd == "" {
+		return start, end, fmt.Errorf("%w: start_date dan end_date wajib diisi", ErrInvalidReportRange)
+	}
+	if start, err = time.Parse(time.DateOnly, rawStart); err != nil {
+		return start, end, fmt.Errorf("%w: start_date harus berformat YYYY-MM-DD", ErrInvalidReportRange)
+	}
+	if end, err = time.Parse(time.DateOnly, rawEnd); err != nil {
+		return start, end, fmt.Errorf("%w: end_date harus berformat YYYY-MM-DD", ErrInvalidReportRange)
+	}
+	if end.Before(start) {
+		return start, end, fmt.Errorf("%w: end_date tidak boleh sebelum start_date", ErrInvalidReportRange)
+	}
+	if days := int(end.Sub(start).Hours()/24) + 1; days > MaxReportDays {
+		return start, end, fmt.Errorf("%w: maksimal %d hari, yang diminta %d hari", ErrInvalidReportRange, MaxReportDays, days)
+	}
+	return start, end, nil
+}

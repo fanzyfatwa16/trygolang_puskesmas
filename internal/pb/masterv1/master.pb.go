@@ -543,6 +543,248 @@ func (x *Location) GetName() string {
 	return ""
 }
 
+// Daftar ID yang muncul di laporan. Masing-masing dibatasi master-svc agar request tidak bisa dibuat raksasa.
+type GetReportNamesRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	PatientIds    []string               `protobuf:"bytes,1,rep,name=patient_ids,json=patientIds,proto3" json:"patient_ids,omitempty"`
+	DoctorIds     []string               `protobuf:"bytes,2,rep,name=doctor_ids,json=doctorIds,proto3" json:"doctor_ids,omitempty"`
+	ClinicIds     []string               `protobuf:"bytes,3,rep,name=clinic_ids,json=clinicIds,proto3" json:"clinic_ids,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *GetReportNamesRequest) Reset() {
+	*x = GetReportNamesRequest{}
+	mi := &file_master_v1_master_proto_msgTypes[8]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *GetReportNamesRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*GetReportNamesRequest) ProtoMessage() {}
+
+func (x *GetReportNamesRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_master_v1_master_proto_msgTypes[8]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use GetReportNamesRequest.ProtoReflect.Descriptor instead.
+func (*GetReportNamesRequest) Descriptor() ([]byte, []int) {
+	return file_master_v1_master_proto_rawDescGZIP(), []int{8}
+}
+
+func (x *GetReportNamesRequest) GetPatientIds() []string {
+	if x != nil {
+		return x.PatientIds
+	}
+	return nil
+}
+
+func (x *GetReportNamesRequest) GetDoctorIds() []string {
+	if x != nil {
+		return x.DoctorIds
+	}
+	return nil
+}
+
+func (x *GetReportNamesRequest) GetClinicIds() []string {
+	if x != nil {
+		return x.ClinicIds
+	}
+	return nil
+}
+
+// NIK sudah disamarkan oleh master-svc: NIK asli tidak pernah dikirim untuk keperluan laporan.
+type GetReportNamesResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	PuskesmasName string                 `protobuf:"bytes,1,opt,name=puskesmas_name,json=puskesmasName,proto3" json:"puskesmas_name,omitempty"`
+	Patients      []*ReportPatient       `protobuf:"bytes,2,rep,name=patients,proto3" json:"patients,omitempty"`
+	Doctors       []*NamedItem           `protobuf:"bytes,3,rep,name=doctors,proto3" json:"doctors,omitempty"`
+	Clinics       []*NamedItem           `protobuf:"bytes,4,rep,name=clinics,proto3" json:"clinics,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *GetReportNamesResponse) Reset() {
+	*x = GetReportNamesResponse{}
+	mi := &file_master_v1_master_proto_msgTypes[9]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *GetReportNamesResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*GetReportNamesResponse) ProtoMessage() {}
+
+func (x *GetReportNamesResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_master_v1_master_proto_msgTypes[9]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use GetReportNamesResponse.ProtoReflect.Descriptor instead.
+func (*GetReportNamesResponse) Descriptor() ([]byte, []int) {
+	return file_master_v1_master_proto_rawDescGZIP(), []int{9}
+}
+
+func (x *GetReportNamesResponse) GetPuskesmasName() string {
+	if x != nil {
+		return x.PuskesmasName
+	}
+	return ""
+}
+
+func (x *GetReportNamesResponse) GetPatients() []*ReportPatient {
+	if x != nil {
+		return x.Patients
+	}
+	return nil
+}
+
+func (x *GetReportNamesResponse) GetDoctors() []*NamedItem {
+	if x != nil {
+		return x.Doctors
+	}
+	return nil
+}
+
+func (x *GetReportNamesResponse) GetClinics() []*NamedItem {
+	if x != nil {
+		return x.Clinics
+	}
+	return nil
+}
+
+type ReportPatient struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Id            string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
+	FullName      string                 `protobuf:"bytes,2,opt,name=full_name,json=fullName,proto3" json:"full_name,omitempty"`
+	NikMasked     string                 `protobuf:"bytes,3,opt,name=nik_masked,json=nikMasked,proto3" json:"nik_masked,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ReportPatient) Reset() {
+	*x = ReportPatient{}
+	mi := &file_master_v1_master_proto_msgTypes[10]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ReportPatient) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ReportPatient) ProtoMessage() {}
+
+func (x *ReportPatient) ProtoReflect() protoreflect.Message {
+	mi := &file_master_v1_master_proto_msgTypes[10]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ReportPatient.ProtoReflect.Descriptor instead.
+func (*ReportPatient) Descriptor() ([]byte, []int) {
+	return file_master_v1_master_proto_rawDescGZIP(), []int{10}
+}
+
+func (x *ReportPatient) GetId() string {
+	if x != nil {
+		return x.Id
+	}
+	return ""
+}
+
+func (x *ReportPatient) GetFullName() string {
+	if x != nil {
+		return x.FullName
+	}
+	return ""
+}
+
+func (x *ReportPatient) GetNikMasked() string {
+	if x != nil {
+		return x.NikMasked
+	}
+	return ""
+}
+
+type NamedItem struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Id            string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
+	Name          string                 `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *NamedItem) Reset() {
+	*x = NamedItem{}
+	mi := &file_master_v1_master_proto_msgTypes[11]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *NamedItem) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*NamedItem) ProtoMessage() {}
+
+func (x *NamedItem) ProtoReflect() protoreflect.Message {
+	mi := &file_master_v1_master_proto_msgTypes[11]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use NamedItem.ProtoReflect.Descriptor instead.
+func (*NamedItem) Descriptor() ([]byte, []int) {
+	return file_master_v1_master_proto_rawDescGZIP(), []int{11}
+}
+
+func (x *NamedItem) GetId() string {
+	if x != nil {
+		return x.Id
+	}
+	return ""
+}
+
+func (x *NamedItem) GetName() string {
+	if x != nil {
+		return x.Name
+	}
+	return ""
+}
+
 var File_master_v1_master_proto protoreflect.FileDescriptor
 
 const file_master_v1_master_proto_rawDesc = "" +
@@ -589,10 +831,31 @@ const file_master_v1_master_proto_rawDesc = "" +
 	"\bLocation\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x12\n" +
 	"\x04code\x18\x02 \x01(\tR\x04code\x12\x12\n" +
-	"\x04name\x18\x03 \x01(\tR\x04name2\xd5\x01\n" +
+	"\x04name\x18\x03 \x01(\tR\x04name\"v\n" +
+	"\x15GetReportNamesRequest\x12\x1f\n" +
+	"\vpatient_ids\x18\x01 \x03(\tR\n" +
+	"patientIds\x12\x1d\n" +
+	"\n" +
+	"doctor_ids\x18\x02 \x03(\tR\tdoctorIds\x12\x1d\n" +
+	"\n" +
+	"clinic_ids\x18\x03 \x03(\tR\tclinicIds\"\xd5\x01\n" +
+	"\x16GetReportNamesResponse\x12%\n" +
+	"\x0epuskesmas_name\x18\x01 \x01(\tR\rpuskesmasName\x124\n" +
+	"\bpatients\x18\x02 \x03(\v2\x18.master.v1.ReportPatientR\bpatients\x12.\n" +
+	"\adoctors\x18\x03 \x03(\v2\x14.master.v1.NamedItemR\adoctors\x12.\n" +
+	"\aclinics\x18\x04 \x03(\v2\x14.master.v1.NamedItemR\aclinics\"[\n" +
+	"\rReportPatient\x12\x0e\n" +
+	"\x02id\x18\x01 \x01(\tR\x02id\x12\x1b\n" +
+	"\tfull_name\x18\x02 \x01(\tR\bfullName\x12\x1d\n" +
+	"\n" +
+	"nik_masked\x18\x03 \x01(\tR\tnikMasked\"/\n" +
+	"\tNamedItem\x12\x0e\n" +
+	"\x02id\x18\x01 \x01(\tR\x02id\x12\x12\n" +
+	"\x04name\x18\x02 \x01(\tR\x04name2\xac\x02\n" +
 	"\rMasterService\x12^\n" +
 	"\x11CheckRegistration\x12#.master.v1.CheckRegistrationRequest\x1a$.master.v1.CheckRegistrationResponse\x12d\n" +
-	"\x13GetEncounterParties\x12%.master.v1.GetEncounterPartiesRequest\x1a&.master.v1.GetEncounterPartiesResponseB&Z$GoLang/internal/pb/masterv1;masterv1b\x06proto3"
+	"\x13GetEncounterParties\x12%.master.v1.GetEncounterPartiesRequest\x1a&.master.v1.GetEncounterPartiesResponse\x12U\n" +
+	"\x0eGetReportNames\x12 .master.v1.GetReportNamesRequest\x1a!.master.v1.GetReportNamesResponseB&Z$GoLang/internal/pb/masterv1;masterv1b\x06proto3"
 
 var (
 	file_master_v1_master_proto_rawDescOnce sync.Once
@@ -606,7 +869,7 @@ func file_master_v1_master_proto_rawDescGZIP() []byte {
 	return file_master_v1_master_proto_rawDescData
 }
 
-var file_master_v1_master_proto_msgTypes = make([]protoimpl.MessageInfo, 8)
+var file_master_v1_master_proto_msgTypes = make([]protoimpl.MessageInfo, 12)
 var file_master_v1_master_proto_goTypes = []any{
 	(*CheckRegistrationRequest)(nil),    // 0: master.v1.CheckRegistrationRequest
 	(*CheckRegistrationResponse)(nil),   // 1: master.v1.CheckRegistrationResponse
@@ -616,21 +879,30 @@ var file_master_v1_master_proto_goTypes = []any{
 	(*Patient)(nil),                     // 5: master.v1.Patient
 	(*Practitioner)(nil),                // 6: master.v1.Practitioner
 	(*Location)(nil),                    // 7: master.v1.Location
+	(*GetReportNamesRequest)(nil),       // 8: master.v1.GetReportNamesRequest
+	(*GetReportNamesResponse)(nil),      // 9: master.v1.GetReportNamesResponse
+	(*ReportPatient)(nil),               // 10: master.v1.ReportPatient
+	(*NamedItem)(nil),                   // 11: master.v1.NamedItem
 }
 var file_master_v1_master_proto_depIdxs = []int32{
-	4, // 0: master.v1.GetEncounterPartiesResponse.organization:type_name -> master.v1.Organization
-	5, // 1: master.v1.GetEncounterPartiesResponse.patient:type_name -> master.v1.Patient
-	6, // 2: master.v1.GetEncounterPartiesResponse.practitioner:type_name -> master.v1.Practitioner
-	7, // 3: master.v1.GetEncounterPartiesResponse.location:type_name -> master.v1.Location
-	0, // 4: master.v1.MasterService.CheckRegistration:input_type -> master.v1.CheckRegistrationRequest
-	2, // 5: master.v1.MasterService.GetEncounterParties:input_type -> master.v1.GetEncounterPartiesRequest
-	1, // 6: master.v1.MasterService.CheckRegistration:output_type -> master.v1.CheckRegistrationResponse
-	3, // 7: master.v1.MasterService.GetEncounterParties:output_type -> master.v1.GetEncounterPartiesResponse
-	6, // [6:8] is the sub-list for method output_type
-	4, // [4:6] is the sub-list for method input_type
-	4, // [4:4] is the sub-list for extension type_name
-	4, // [4:4] is the sub-list for extension extendee
-	0, // [0:4] is the sub-list for field type_name
+	4,  // 0: master.v1.GetEncounterPartiesResponse.organization:type_name -> master.v1.Organization
+	5,  // 1: master.v1.GetEncounterPartiesResponse.patient:type_name -> master.v1.Patient
+	6,  // 2: master.v1.GetEncounterPartiesResponse.practitioner:type_name -> master.v1.Practitioner
+	7,  // 3: master.v1.GetEncounterPartiesResponse.location:type_name -> master.v1.Location
+	10, // 4: master.v1.GetReportNamesResponse.patients:type_name -> master.v1.ReportPatient
+	11, // 5: master.v1.GetReportNamesResponse.doctors:type_name -> master.v1.NamedItem
+	11, // 6: master.v1.GetReportNamesResponse.clinics:type_name -> master.v1.NamedItem
+	0,  // 7: master.v1.MasterService.CheckRegistration:input_type -> master.v1.CheckRegistrationRequest
+	2,  // 8: master.v1.MasterService.GetEncounterParties:input_type -> master.v1.GetEncounterPartiesRequest
+	8,  // 9: master.v1.MasterService.GetReportNames:input_type -> master.v1.GetReportNamesRequest
+	1,  // 10: master.v1.MasterService.CheckRegistration:output_type -> master.v1.CheckRegistrationResponse
+	3,  // 11: master.v1.MasterService.GetEncounterParties:output_type -> master.v1.GetEncounterPartiesResponse
+	9,  // 12: master.v1.MasterService.GetReportNames:output_type -> master.v1.GetReportNamesResponse
+	10, // [10:13] is the sub-list for method output_type
+	7,  // [7:10] is the sub-list for method input_type
+	7,  // [7:7] is the sub-list for extension type_name
+	7,  // [7:7] is the sub-list for extension extendee
+	0,  // [0:7] is the sub-list for field type_name
 }
 
 func init() { file_master_v1_master_proto_init() }
@@ -644,7 +916,7 @@ func file_master_v1_master_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_master_v1_master_proto_rawDesc), len(file_master_v1_master_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   8,
+			NumMessages:   12,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

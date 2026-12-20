@@ -41,6 +41,7 @@ func TestGRPCAccess(t *testing.T) {
 		want    codes.Code // hasil untuk role yang diizinkan, dengan ID yang tidak ada
 	}{
 		{master, masterv1.MasterService_CheckRegistration_FullMethodName, &masterv1.CheckRegistrationRequest{PatientId: id, DoctorId: id, ClinicId: id}, func() any { return new(masterv1.CheckRegistrationResponse) }, "ADMIN PETUGAS", codes.OK},
+		{master, masterv1.MasterService_GetReportNames_FullMethodName, &masterv1.GetReportNamesRequest{PatientIds: []string{id}, DoctorIds: []string{id}, ClinicIds: []string{id}}, func() any { return new(masterv1.GetReportNamesResponse) }, "ADMIN", codes.OK},
 		{visit, visitv1.VisitService_GetVisitState_FullMethodName, &visitv1.GetVisitStateRequest{VisitId: id}, func() any { return new(visitv1.GetVisitStateResponse) }, "DOKTER", codes.NotFound},
 		{visit, visitv1.VisitService_UpdateVisitStatus_FullMethodName, &visitv1.UpdateVisitStatusRequest{VisitId: id, Status: contract.StatusExamined}, func() any { return new(visitv1.UpdateVisitStatusResponse) }, "DOKTER", codes.NotFound},
 	}

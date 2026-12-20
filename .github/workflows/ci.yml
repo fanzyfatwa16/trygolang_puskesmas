@@ -153,6 +153,16 @@ jobs:
           code=$(curl -s -o /dev/null -w '%{http_code}' -X POST -H "Authorization: Bearer $dokter" "$m/satusehat")
           [ "$code" = 409 ] || fail "kirim kedua kali: status $code, harus 409"
 
+          # Laporan PDF: visit-svc menamai kunjungan lewat gRPC ke master-svc, hanya ADMIN
+          admin=$(login admin_menteng); [ -n "$admin" ] || fail "login admin_menteng gagal"
+          today=$(TZ=Asia/Jakarta date +%F)
+          report="http://localhost:8082/api/v1/reports/visits/pdf?start_date=$today&end_date=$today"
+          type=$(curl -sS -o laporan.pdf -w '%{content_type}' -H "Authorization: Bearer $admin" "$report")
+          [ "$type" = application/pdf ] || fail "laporan PDF: content-type $type. Respons: $(head -c 300 laporan.pdf)"
+          head -c 5 laporan.pdf | grep -q '%PDF-' || fail "laporan PDF: bukan file PDF"
+          code=$(curl -s -o /dev/null -w '%{http_code}' -H "Authorization: Bearer $loket" "$report")
+          [ "$code" = 403 ] || fail "laporan PDF oleh loket: status $code, harus 403"
+
 
       - name: Log container
         if: failure()

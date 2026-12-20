@@ -34,6 +34,7 @@ var rbacMatrix = map[string]string{
 	"POST /api/v1/doctors":                     "ADMIN",
 	"POST /api/v1/visits":                      "ADMIN PETUGAS",
 	"GET /api/v1/visits":                       "ADMIN PETUGAS PERAWAT DOKTER",
+	"GET /api/v1/reports/visits/pdf":           "ADMIN",
 	"GET /api/v1/visits/:id":                   "ADMIN PETUGAS PERAWAT DOKTER",
 	"POST /api/v1/visits/:id/vital-signs":      "PERAWAT",
 	"POST /api/v1/visits/:id/diagnoses":        "DOKTER",

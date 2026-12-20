@@ -266,7 +266,7 @@ func NewMasterService(db *gorm.DB) *master.Service {
 		patients,
 		master.NewGormClinicRepository(db),
 		master.NewGormDoctorRepository(db),
-	).SetImporter(patients)
+	).SetImporter(patients).SetReportRepository(master.NewGormReportRepository(db))
 }
 
 // NewEngine membuat Gin engine dengan middleware standar, group /api/v1, dan rute health.

@@ -43,6 +43,7 @@ type Service struct {
 	clinicRepo  ClinicRepository
 	doctorRepo  DoctorRepository
 	importRepo  ImportRepository // nil jika import CSV tidak dipasang
+	reportRepo  ReportRepository // nil jika laporan kunjungan tidak dipasang
 	importing   sync.Map         // tenant yang sedang menjalankan import
 }
 

@@ -570,6 +570,37 @@ Kirim file itu seperti IM-01. Di laptop ini hasilnya **200** dengan `imported` 1
 
 ---
 
+## 16. Laporan kunjungan PDF (bonus)
+
+Rekap kunjungan satu Puskesmas dalam bentuk PDF, hanya untuk **ADMIN**. Isinya: jumlah per status, rekap per poli, dan tabel detail (tanggal, antrean, nama pasien, NIK tersamar, poli, dokter, status). Endpoint ada di **visit-svc (port 8082)**; nama pasien, dokter, dan poli diambil dari master-svc lewat gRPC.
+
+**Persiapan:** restart master-svc dan visit-svc (keduanya punya kode baru). Pastikan sudah ada beberapa kunjungan (bagian 3).
+
+**Cara unduh di Postman:**
+
+1. `GET http://localhost:8082/api/v1/reports/visits/pdf?start_date=2026-12-01&end_date=2026-12-31`, Bearer Token = token **admin_menteng**.
+2. Klik panah kecil di samping tombol **Send** → **Send and Download**, lalu simpan file `.pdf`-nya. (Dengan **Send** biasa, Postman langsung menampilkan pratinjau PDF di bagian Body.)
+
+| | ID | Jenis | Login sebagai | Yang dilakukan | Harus keluar |
+|---|---|---|---|---|---|
+| [ ] | RP-01 | ✅ | admin_menteng | Request di atas | **200**, file PDF berjudul `LAPORAN KUNJUNGAN PASIEN`, nama Puskesmas Kecamatan Menteng, dan kunjungan bulan ini |
+| [ ] | RP-02 | ✅ | admin_menteng | Buka PDF RP-01, lihat kolom NIK | NIK tersamar, misalnya `3171********0001`; tidak ada NIK 16 digit utuh |
+| [ ] | RP-03 | ✅ | admin_menteng | Lihat tab **Headers** di respons RP-01 | `Content-Type: application/pdf`, `Content-Disposition: attachment; filename="laporan-kunjungan_2026-12-01_2026-12-31.pdf"`, `Cache-Control: no-store` |
+| [ ] | RP-04 | ✅ | admin_menteng | `start_date` dan `end_date` = tanggal tanpa kunjungan, misalnya `2026-01-01` | **200**, PDF berisi `Tidak ada kunjungan pada periode ini.` |
+| [ ] | RP-05 | ✅ | admin_gambir | Request RP-01 | **200**, hanya kunjungan Puskesmas Gambir, tidak ada pasien Menteng |
+| [ ] | RP-06 | ✅ | admin_menteng | `GET http://localhost:8081/api/v1/audit-logs?action=EXPORT_VISIT_REPORT` | **200**, setiap unduhan tercatat dengan rentang tanggal dan jumlah baris (tanpa NIK) |
+| [ ] | RP-07 | ❌ | loket_menteng / dokter_menteng | Request RP-01 | **403** |
+| [ ] | RP-08 | ❌ | – (No Auth) | Request RP-01 | **401** |
+| [ ] | RP-09 | ❌ | admin_menteng | `start_date=2026-12-01&end_date=2027-01-01` | **400** `... maksimal 31 hari, yang diminta 32 hari` |
+| [ ] | RP-10 | ❌ | admin_menteng | `start_date=2026-12-20&end_date=2026-12-01` | **400** `... end_date tidak boleh sebelum start_date` |
+| [ ] | RP-11 | ❌ | admin_menteng | Tanpa query sama sekali | **400** `... start_date dan end_date wajib diisi` |
+| [ ] | RP-12 | ❌ | admin_menteng | `start_date=01-12-2026&end_date=31-12-2026` | **400** `... start_date harus berformat YYYY-MM-DD` |
+| [ ] | RP-13 | ❌ | admin_menteng | Matikan master-svc (`Ctrl + C`), kirim RP-01 | **503** `layanan pendukung sedang tidak tersedia, coba lagi` |
+
+Satu laporan dibatasi **10.000 kunjungan**. Kalau lebih, hasilnya **422** `laporan dibatasi 10000 kunjungan, persempit rentang tanggal`.
+
+---
+
 ## Mau mengulang dari awal?
 
 1. Ganti `nik` dan `no_bpjs` dengan angka baru (tetap 16 dan 13 digit), juga di P-04, P-07, dan P-08. Data lama sudah tersimpan.

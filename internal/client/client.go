@@ -193,3 +193,51 @@ func (v *VisitClient) GetVisitRecord(ctx context.Context, tenantID, visitID uuid
 	}
 	return r, nil
 }
+
+// GetReportNames meminta master-svc nama-nama untuk laporan kunjungan. NIK datang sudah tersamar.
+func (m *MasterClient) GetReportNames(ctx context.Context, tenantID uuid.UUID, patientIDs, doctorIDs, clinicIDs []uuid.UUID) (contract.ReportNames, error) {
+	toStrings := func(ids []uuid.UUID) []string {
+		out := make([]string, len(ids))
+		for i, id := range ids {
+			out[i] = id.String()
+		}
+		return out
+	}
+	resp, err := m.rpc.GetReportNames(grpcx.WithTenant(ctx, tenantID), &masterv1.GetReportNamesRequest{
+		PatientIds: toStrings(patientIDs), DoctorIds: toStrings(doctorIDs), ClinicIds: toStrings(clinicIDs),
+	})
+	if status.Code(err) == codes.NotFound {
+		return contract.ReportNames{}, contract.ErrMasterDataNotFound
+	}
+	if err != nil {
+		return contract.ReportNames{}, unavailable("master-svc", err)
+	}
+
+	names := contract.ReportNames{
+		PuskesmasName: resp.GetPuskesmasName(),
+		Patients:      make(map[uuid.UUID]contract.ReportPatient, len(resp.GetPatients())),
+		Doctors:       make(map[uuid.UUID]string, len(resp.GetDoctors())),
+		Clinics:       make(map[uuid.UUID]string, len(resp.GetClinics())),
+	}
+	// ID rusak dari service lain dianggap service bermasalah, sama seperti method lain.
+	for _, p := range resp.GetPatients() {
+		id, err := uuid.Parse(p.GetId())
+		if err != nil {
+			return contract.ReportNames{}, unavailable("master-svc", err)
+		}
+		names.Patients[id] = contract.ReportPatient{FullName: p.GetFullName(), NIKMasked: p.GetNikMasked()}
+	}
+	for _, list := range []struct {
+		items []*masterv1.NamedItem
+		into  map[uuid.UUID]string
+	}{{resp.GetDoctors(), names.Doctors}, {resp.GetClinics(), names.Clinics}} {
+		for _, item := range list.items {
+			id, err := uuid.Parse(item.GetId())
+			if err != nil {
+				return contract.ReportNames{}, unavailable("master-svc", err)
+			}
+			list.into[id] = item.GetName()
+		}
+	}
+	return names, nil
+}
