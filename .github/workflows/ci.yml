@@ -68,7 +68,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Buat .env sementara dengan kunci acak
-        run: printf 'JWT_SECRET=%s\nINTERNAL_SERVICE_KEY=%s\nMINIO_ACCESS_KEY=ci-minio\nMINIO_SECRET_KEY=%s\n' "$(openssl rand -hex 32)" "$(openssl rand -hex 32)" "$(openssl rand -hex 16)" > .env
+        run: printf 'JWT_SECRET=%s\nINTERNAL_SERVICE_KEY=%s\nMINIO_ACCESS_KEY=ci-minio\nMINIO_SECRET_KEY=%s\nSATUSEHAT_CLIENT_SECRET=%s\n' "$(openssl rand -hex 32)" "$(openssl rand -hex 32)" "$(openssl rand -hex 16)" "$(openssl rand -hex 24)" > .env
       - name: Build dan nyalakan semua container
         run: |
           if ! docker compose up -d --build --wait --wait-timeout 300 > up.log 2>&1; then
@@ -81,10 +81,11 @@ jobs:
           set -eu
           fail() { echo "::error title=uji docker::$1"; exit 1; }
 
-          for port in 8081 8082 8083; do
+          for port in 8081 8082 8083 8084; do
             curl -fsS "http://localhost:$port/api/v1/health" || fail "health port $port tidak menjawab"
             echo
           done
+          curl -fsS http://localhost:8085/health || fail "satusehat-sim tidak menjawab"
 
           # Container tidak boleh berjalan sebagai root
           uid=$(docker compose exec -T master-svc id -u | tr -d '\r')
@@ -122,13 +123,43 @@ jobs:
           type=$(curl -sS -o /dev/null -w '%{content_type}' -H "Authorization: Bearer $loket" "http://localhost:8081/api/v1/users/$me/photo")
           [ "$type" = image/png ] || fail "baca foto: content-type $type, harus image/png"
 
+          # Notifikasi: berlangganan SSE, daftarkan kunjungan, event VISIT_REGISTERED harus sampai lewat gRPC
+          curl -sSN --max-time 20 -H "Authorization: Bearer $perawat" http://localhost:8084/api/v1/notifications/stream > sse.txt &
+          for i in $(seq 1 20); do grep -q '^event:connected' sse.txt 2>/dev/null && break; sleep 0.5; done
+          grep -q '^event:connected' sse.txt || fail "SSE tidak terhubung: $(cat sse.txt)"
+          patient=$(curl -sS -H "Authorization: Bearer $loket" "http://localhost:8081/api/v1/patients?limit=1" | jq -r '.data[0].id')
+          expect "daftar kunjungan" 201 "$loket" http://localhost:8082/api/v1/visits \
+            "{\"patient_id\":\"$patient\",\"clinic_id\":\"c1000001-0000-4000-8000-000000000001\",\"doctor_id\":\"$doctor\"}"
+          for i in $(seq 1 20); do grep -q VISIT_REGISTERED sse.txt && break; sleep 0.5; done
+          cat sse.txt
+          grep -q VISIT_REGISTERED sse.txt || fail "notifikasi VISIT_REGISTERED tidak sampai: $(cat sse.txt | tr "\n" "|")"
+
+          # SATUSEHAT: selesaikan kunjungan tadi, pratinjau FHIR, lalu kirim ke simulator satusehat-sim
+          visit=$(jq -r .data.id body.txt)
+          v="http://localhost:8082/api/v1/visits/$visit"
+          m="http://localhost:8083/api/v1/visits/$visit"
+          expect "TTV" 201 "$perawat" "$v/vital-signs" \
+            '{"chief_complaint":"demam","systolic_bp":120,"diastolic_bp":80,"temperature_c":37.5,"weight_kg":60,"height_cm":165}'
+          expect "diagnosis" 201 "$dokter" "$m/diagnoses" \
+            "{\"doctor_id\":\"$doctor\",\"anamnesis\":\"demam\",\"icd10_code\":\"J00\",\"diagnosis_notes\":\"uji\"}"
+          expect "resep" 201 "$dokter" "$m/prescriptions" \
+            "{\"doctor_id\":\"$doctor\",\"items\":[{\"medicine_name\":\"Paracetamol\",\"dosage\":\"500 mg\",\"frequency\":\"3x1\",\"quantity\":10}]}"
+          curl -fsS -H "Authorization: Bearer $dokter" "$m/fhir" > fhir.json || fail "pratinjau FHIR gagal"
+          jq -e '.data.entry[] | select(.resource.resourceType=="Patient") | .resource.identifier[] | select(.system=="http://fhir.kemkes.go.id/id/bpjs")' fhir.json > /dev/null \
+            || fail "no_bpjs tidak ada di identifier Patient: $(head -c 500 fhir.json)"
+          code=$(curl -s -o body.txt -w '%{http_code}' -X POST -H "Authorization: Bearer $dokter" "$m/satusehat")
+          echo "kirim SATUSEHAT: $code $(cat body.txt)"
+          [ "$code" = 201 ] || fail "kirim SATUSEHAT: status $code. Respons: $(cat body.txt)"
+          code=$(curl -s -o /dev/null -w '%{http_code}' -X POST -H "Authorization: Bearer $dokter" "$m/satusehat")
+          [ "$code" = 409 ] || fail "kirim kedua kali: status $code, harus 409"
+
 
       - name: Log container
         if: failure()
         run: |
           docker compose ps -a
           # Ringkasan log dikirim sebagai annotation supaya terlihat di halaman ringkasan run
-          for svc in postgres minio master-svc visit-svc medical-svc; do
+          for svc in postgres minio master-svc visit-svc medical-svc notification-svc satusehat-sim; do
             echo "::error title=log $svc::$(docker compose logs --no-color --tail 6 $svc | cut -c1-300 | tr "\n" "|")"
           done
       - if: always()

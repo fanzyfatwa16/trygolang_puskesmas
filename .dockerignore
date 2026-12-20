@@ -5,6 +5,7 @@
 .git
 .vscode
 docs/*.md
+docs/contoh
 migrations
 Dockerfile
 docker-compose.yml

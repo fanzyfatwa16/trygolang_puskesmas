@@ -21,6 +21,7 @@ const _ = grpc.SupportPackageIsVersion9
 const (
 	VisitService_GetVisitState_FullMethodName     = "/visit.v1.VisitService/GetVisitState"
 	VisitService_UpdateVisitStatus_FullMethodName = "/visit.v1.VisitService/UpdateVisitStatus"
+	VisitService_GetVisitRecord_FullMethodName    = "/visit.v1.VisitService/GetVisitRecord"
 )
 
 // VisitServiceClient is the client API for VisitService service.
@@ -33,6 +34,8 @@ type VisitServiceClient interface {
 	GetVisitState(ctx context.Context, in *GetVisitStateRequest, opts ...grpc.CallOption) (*GetVisitStateResponse, error)
 	// UpdateVisitStatus memajukan status kunjungan sesuai urutan alur.
 	UpdateVisitStatus(ctx context.Context, in *UpdateVisitStatusRequest, opts ...grpc.CallOption) (*UpdateVisitStatusResponse, error)
+	// GetVisitRecord mengambil kunjungan beserta TTV-nya untuk pemetaan FHIR.
+	GetVisitRecord(ctx context.Context, in *GetVisitRecordRequest, opts ...grpc.CallOption) (*GetVisitRecordResponse, error)
 }
 
 type visitServiceClient struct {
@@ -63,6 +66,16 @@ func (c *visitServiceClient) UpdateVisitStatus(ctx context.Context, in *UpdateVi
 	return out, nil
 }
 
+func (c *visitServiceClient) GetVisitRecord(ctx context.Context, in *GetVisitRecordRequest, opts ...grpc.CallOption) (*GetVisitRecordResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(GetVisitRecordResponse)
+	err := c.cc.Invoke(ctx, VisitService_GetVisitRecord_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 // VisitServiceServer is the server API for VisitService service.
 // All implementations must embed UnimplementedVisitServiceServer
 // for forward compatibility.
@@ -73,6 +86,8 @@ type VisitServiceServer interface {
 	GetVisitState(context.Context, *GetVisitStateRequest) (*GetVisitStateResponse, error)
 	// UpdateVisitStatus memajukan status kunjungan sesuai urutan alur.
 	UpdateVisitStatus(context.Context, *UpdateVisitStatusRequest) (*UpdateVisitStatusResponse, error)
+	// GetVisitRecord mengambil kunjungan beserta TTV-nya untuk pemetaan FHIR.
+	GetVisitRecord(context.Context, *GetVisitRecordRequest) (*GetVisitRecordResponse, error)
 	mustEmbedUnimplementedVisitServiceServer()
 }
 
@@ -88,6 +103,9 @@ func (UnimplementedVisitServiceServer) GetVisitState(context.Context, *GetVisitS
 }
 func (UnimplementedVisitServiceServer) UpdateVisitStatus(context.Context, *UpdateVisitStatusRequest) (*UpdateVisitStatusResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method UpdateVisitStatus not implemented")
+}
+func (UnimplementedVisitServiceServer) GetVisitRecord(context.Context, *GetVisitRecordRequest) (*GetVisitRecordResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method GetVisitRecord not implemented")
 }
 func (UnimplementedVisitServiceServer) mustEmbedUnimplementedVisitServiceServer() {}
 func (UnimplementedVisitServiceServer) testEmbeddedByValue()                      {}
@@ -146,6 +164,24 @@ func _VisitService_UpdateVisitStatus_Handler(srv interface{}, ctx context.Contex
 	return interceptor(ctx, in, info, handler)
 }
 
+func _VisitService_GetVisitRecord_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(GetVisitRecordRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(VisitServiceServer).GetVisitRecord(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: VisitService_GetVisitRecord_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(VisitServiceServer).GetVisitRecord(ctx, req.(*GetVisitRecordRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 // VisitService_ServiceDesc is the grpc.ServiceDesc for VisitService service.
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
@@ -160,6 +196,10 @@ var VisitService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "UpdateVisitStatus",
 			Handler:    _VisitService_UpdateVisitStatus_Handler,
+		},
+		{
+			MethodName: "GetVisitRecord",
+			Handler:    _VisitService_GetVisitRecord_Handler,
 		},
 	},
 	Streams:  []grpc.StreamDesc{},

@@ -2,6 +2,9 @@ package app
 
 import (
 	"GoLang/internal/contract"
+	"GoLang/internal/integration"
+	"GoLang/internal/notification"
+	"GoLang/internal/satusehatsim"
 	"GoLang/pkg/middleware"
 	"GoLang/pkg/storage"
 	"GoLang/pkg/testdb"
@@ -13,6 +16,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -36,6 +40,12 @@ type services struct {
 	master, visit, medical        *httptest.Server
 	stopMasterGRPC, stopVisitGRPC func()
 	store                         *storage.Memory
+	hub                           *notification.Hub
+	notif                         *httptest.Server
+	stopNotifGRPC                 func()
+	sim                           *httptest.Server // simulator SATUSEHAT
+	simDown                       atomic.Bool      // true: simulator menjawab 503 untuk semua request
+	simBundles                    atomic.Int32     // jumlah Bundle yang diterima simulator
 	cfg                           Config
 }
 
@@ -43,7 +53,7 @@ type services struct {
 func startServices(t *testing.T) *services {
 	t.Helper()
 	gin.SetMode(gin.TestMode)
-	s := &services{t: t, db: testdb.Open(t, "001_init_master.sql", "002_seed_master.sql", "003_init_visit_medical.sql", "004_add_bpjs_active.sql", "005_add_apoteker_role.sql", "006_seed_role_accounts.sql", "007_init_audit_logs.sql", "008_add_user_photo.sql")}
+	s := &services{t: t, db: testdb.Open(t, "001_init_master.sql", "002_seed_master.sql", "003_init_visit_medical.sql", "004_add_bpjs_active.sql", "005_add_apoteker_role.sql", "006_seed_role_accounts.sql", "007_init_audit_logs.sql", "008_add_user_photo.sql", "009_satusehat_submissions.sql")}
 	tokens, err := token.NewManager(strings.Repeat("s", token.MinSecretLength), time.Hour)
 	if err != nil {
 		t.Fatal(err)
@@ -69,10 +79,33 @@ func startServices(t *testing.T) *services {
 		t.Cleanup(srv.Close)
 		return srv
 	}
+	s.hub = notification.NewHub()
+	cfg.Hub = s.hub
+	s.notif = start(NotificationRouter)
+	cfg.NotificationAddr, s.stopNotifGRPC = serve(NotificationGRPC(cfg))
 	s.master = start(MasterRouter)
 	cfg.MasterAddr, s.stopMasterGRPC = serve(MasterGRPC(cfg))
 	s.visit = start(VisitRouter)
 	cfg.VisitAddr, s.stopVisitGRPC = serve(VisitGRPC(cfg))
+	simHandler := satusehatsim.New("puskesmas-test", "rahasia-simulator-uji-123").Handler()
+	s.sim = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if s.simDown.Load() {
+			w.WriteHeader(http.StatusServiceUnavailable)
+			return
+		}
+		if r.Method == http.MethodPost && r.URL.Path == "/fhir-r4/v1" {
+			s.simBundles.Add(1)
+		}
+		simHandler.ServeHTTP(w, r)
+	}))
+	t.Cleanup(s.sim.Close)
+	sender, err := integration.NewSatusehatClient(integration.Config{
+		BaseURL: s.sim.URL, ClientID: "puskesmas-test", ClientSecret: "rahasia-simulator-uji-123", AllowLocal: true, Timeout: 2 * time.Second,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg.Satusehat = sender
 	s.medical = start(MedicalRouter)
 	s.cfg = cfg
 	return s

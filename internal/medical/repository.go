@@ -116,3 +116,19 @@ func mapUnique(err error, constraint string, mapped error) error {
 	}
 	return err
 }
+
+// ErrDiagnosisNotFound menandakan kunjungan belum punya diagnosis pada tenant aktif.
+var ErrDiagnosisNotFound = errors.New("diagnosis tidak ditemukan")
+
+// FindDiagnosis mengambil diagnosis satu kunjungan dalam ruang lingkup tenantID.
+func (r *GormRepository) FindDiagnosis(ctx context.Context, tenantID, visitID uuid.UUID) (*Diagnosis, error) {
+	var d Diagnosis
+	err := r.db.WithContext(ctx).Where("tenant_id = ? AND visit_id = ?", tenantID, visitID).First(&d).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return nil, ErrDiagnosisNotFound
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &d, nil
+}

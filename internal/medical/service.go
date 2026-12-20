@@ -33,13 +33,26 @@ var icd10Regex = regexp.MustCompile(`^[A-Z][0-9][0-9A-Z](\.[0-9A-Z]{1,4})?$`)
 
 // Service mengelola aturan bisnis pemeriksaan dokter.
 type Service struct {
-	repo   Repository
-	visits VisitStateReader
+	repo     Repository
+	visits   VisitStateReader
+	notifier contract.Notifier // nil berarti tidak mengirim notifikasi
 }
 
 // NewService membuat instance Service dengan injeksi repository dan kontrak kunjungan.
 func NewService(repo Repository, visits VisitStateReader) *Service {
 	return &Service{repo: repo, visits: visits}
+}
+
+// SetNotifier memasang pengirim notifikasi. Tanpa ini, service tetap berjalan tanpa notifikasi.
+func (s *Service) SetNotifier(n contract.Notifier) *Service {
+	s.notifier = n
+	return s
+}
+
+func (s *Service) notify(ctx context.Context, e contract.Event) {
+	if s.notifier != nil {
+		s.notifier.Notify(ctx, e)
+	}
 }
 
 // CreateDiagnosis mencatat diagnosis dan mengubah status kunjungan menjadi EXAMINED.
@@ -91,6 +104,10 @@ func (s *Service) CreateDiagnosis(ctx context.Context, rawTenant, rawVisitID str
 	}); err != nil {
 		return nil, fmt.Errorf("gagal menyimpan diagnosis: %w", err)
 	}
+	s.notify(ctx, contract.Event{
+		TenantID: scope.tenantID, Type: contract.EventVisitExamined, VisitID: scope.visitID,
+		Message: "Pemeriksaan dokter selesai, menunggu resep",
+	})
 	return d, nil
 }
 
@@ -155,6 +172,10 @@ func (s *Service) CreatePrescription(ctx context.Context, rawTenant, rawVisitID 
 	}); err != nil {
 		return nil, fmt.Errorf("gagal menyimpan resep: %w", err)
 	}
+	s.notify(ctx, contract.Event{
+		TenantID: scope.tenantID, Type: contract.EventMedicalRecordFinalized, VisitID: scope.visitID,
+		Message: "Resep terbit, pasien dapat menuju apotek",
+	})
 	return p, nil
 }
 

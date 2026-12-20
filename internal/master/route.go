@@ -40,6 +40,8 @@ func (h *Handler) registerPatientRoutes(rg *gin.RouterGroup) {
 		patients.POST("/search", canManagePatient, h.SearchPatientByNIK)
 		patients.POST("/search-bpjs", canManagePatient, h.SearchPatientByBPJS)
 		patients.POST("", canManagePatient, h.RegisterPatient)
+		// Import massal hanya untuk ADMIN: satu file bisa berisi 100.000 data pribadi.
+		patients.POST("/import", adminOnly, h.ImportPatients)
 		patients.GET("", canRead, h.ListPatients)
 		patients.GET("/:id", canRead, h.GetPatientByID)
 		patients.PUT("/:id", canManagePatient, h.UpdatePatient)

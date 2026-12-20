@@ -29,7 +29,7 @@ func TestOpenAPIMatchesRoutes(t *testing.T) {
 	s := startServices(t)
 	param := regexp.MustCompile(`:([a-z_]+)`)
 	inCode := map[string]bool{}
-	for port, build := range map[string]func(Config) (*gin.Engine, error){"8081": MasterRouter, "8082": VisitRouter, "8083": MedicalRouter} {
+	for port, build := range map[string]func(Config) (*gin.Engine, error){"8081": MasterRouter, "8082": VisitRouter, "8083": MedicalRouter, "8084": NotificationRouter} {
 		router, err := build(s.cfg)
 		if err != nil {
 			t.Fatal(err)

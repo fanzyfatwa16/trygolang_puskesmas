@@ -6,6 +6,8 @@ import (
 	"GoLang/pkg/middleware"
 	"GoLang/pkg/validator"
 	"context"
+	"errors"
+	"time"
 
 	"github.com/google/uuid"
 	"google.golang.org/grpc/codes"
@@ -15,6 +17,8 @@ import (
 // GRPCPolicy: hanya role yang boleh mendaftarkan kunjungan yang boleh memeriksa syaratnya.
 var GRPCPolicy = grpcx.Policy{
 	masterv1.MasterService_CheckRegistration_FullMethodName: {middleware.RoleAdmin, middleware.RolePetugas},
+	// Data FHIR berisi NIK dan BPJS asli, hanya untuk role yang boleh melihat atau mengirim rekam medis.
+	masterv1.MasterService_GetEncounterParties_FullMethodName: {middleware.RoleAdmin, middleware.RoleDokter},
 }
 
 // GRPCServer melayani panggilan gRPC dari service lain.
@@ -51,5 +55,37 @@ func (g *GRPCServer) CheckRegistration(ctx context.Context, req *masterv1.CheckR
 		BpjsActive:     check.BPJSActive,
 		NoBpjsMasked:   check.NoBPJSMasked,
 		DoctorInClinic: check.DoctorInClinic,
+	}, nil
+}
+
+// GetEncounterParties menjawab pihak-pihak satu kunjungan untuk pemetaan FHIR di medical-svc.
+func (g *GRPCServer) GetEncounterParties(ctx context.Context, req *masterv1.GetEncounterPartiesRequest) (*masterv1.GetEncounterPartiesResponse, error) {
+	raw := []string{req.GetPatientId(), req.GetDoctorId(), req.GetClinicId()}
+	ids := make([]uuid.UUID, len(raw))
+	for i, value := range raw {
+		id, err := validator.ValidateUUID(value)
+		if err != nil {
+			return nil, status.Error(codes.InvalidArgument, err.Error())
+		}
+		ids[i] = id
+	}
+
+	p, err := g.svc.GetEncounterParties(ctx, grpcx.TenantID(ctx), ids[0], ids[1], ids[2])
+	switch {
+	case errors.Is(err, ErrTenantNotFound), errors.Is(err, ErrPatientNotFound),
+		errors.Is(err, ErrDoctorNotFound), errors.Is(err, ErrClinicNotFound):
+		return nil, status.Error(codes.NotFound, err.Error())
+	case err != nil:
+		middleware.LogError(ctx, "grpc_error", err)
+		return nil, status.Error(codes.Internal, "terjadi kesalahan pada server")
+	}
+	return &masterv1.GetEncounterPartiesResponse{
+		Organization: &masterv1.Organization{Id: p.Organization.ID.String(), Code: p.Organization.Code, Name: p.Organization.Name},
+		Patient: &masterv1.Patient{
+			Id: p.Patient.ID.String(), Nik: p.Patient.NIK, NoBpjs: p.Patient.NoBPJS, FullName: p.Patient.FullName,
+			Gender: p.Patient.Gender, BirthDate: p.Patient.BirthDate.Format(time.DateOnly),
+		},
+		Practitioner: &masterv1.Practitioner{Id: p.Practitioner.ID.String(), FullName: p.Practitioner.FullName, SipNumber: p.Practitioner.SIPNumber},
+		Location:     &masterv1.Location{Id: p.Location.ID.String(), Code: p.Location.Code, Name: p.Location.Name},
 	}, nil
 }

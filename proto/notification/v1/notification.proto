@@ -1,0 +1,26 @@
+syntax = "proto3";
+
+package notification.v1;
+
+option go_package = "GoLang/internal/pb/notificationv1;notificationv1";
+
+// NotificationService menerima event dari service lain lalu meneruskannya ke petugas
+// yang sedang membuka stream notifikasi (SSE) di Puskesmas yang sama.
+// Tenant dikirim lewat metadata x-tenant-id, bukan di body.
+service NotificationService {
+  rpc PublishEvent(PublishEventRequest) returns (PublishEventResponse);
+}
+
+message PublishEventRequest {
+  // Jenis event, misalnya VISIT_REGISTERED atau MEDICAL_RECORD_FINALIZED.
+  string event = 1;
+  // Pesan singkat untuk ditampilkan. Tidak boleh berisi nama, NIK, atau data medis pasien.
+  string message = 2;
+  string visit_id = 3;
+  string queue_code = 4;
+}
+
+message PublishEventResponse {
+  // Jumlah koneksi yang menerima event ini.
+  int32 delivered = 1;
+}

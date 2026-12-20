@@ -7,8 +7,8 @@ COPY go.mod go.sum ./
 RUN go mod download
 
 COPY . .
-# Satu image berisi 4 program; docker-compose.yml memilih program mana yang dijalankan tiap container
-RUN for svc in master-svc visit-svc medical-svc api; do \
+# Satu image berisi semua program; docker-compose.yml memilih program mana yang dijalankan tiap container
+RUN for svc in master-svc visit-svc medical-svc notification-svc satusehat-sim api; do \
       CGO_ENABLED=0 GOOS=linux go build -trimpath -ldflags="-s -w" -o /out/$svc ./cmd/$svc || exit 1; \
     done
 
@@ -19,5 +19,5 @@ COPY --from=builder /out/ /usr/local/bin/
 
 # Jalankan sebagai user biasa, bukan root
 USER app
-EXPOSE 8080 8081 8082 8083 9081 9082
+EXPOSE 8080 8081 8082 8083 8084 8085 9081 9082 9084
 CMD ["api"]

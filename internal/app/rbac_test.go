@@ -2,11 +2,13 @@ package app
 
 import (
 	"GoLang/pkg/middleware"
+	"context"
 	"net/http"
 	"net/http/httptest"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
@@ -20,6 +22,7 @@ var rbacMatrix = map[string]string{
 	"GET /api/v1/patients":                     "ADMIN PETUGAS PERAWAT DOKTER",
 	"GET /api/v1/patients/:id":                 "ADMIN PETUGAS PERAWAT DOKTER",
 	"POST /api/v1/patients":                    "ADMIN PETUGAS",
+	"POST /api/v1/patients/import":             "ADMIN",
 	"PUT /api/v1/patients/:id":                 "ADMIN PETUGAS",
 	"POST /api/v1/patients/search":             "ADMIN PETUGAS",
 	"POST /api/v1/patients/search-bpjs":        "ADMIN PETUGAS",
@@ -42,6 +45,11 @@ var rbacMatrix = map[string]string{
 	// Role lain hanya boleh untuk fotonya sendiri; ID acak di test ini milik orang lain, jadi 403.
 	"PUT /api/v1/users/:id/photo": "ADMIN",
 	"GET /api/v1/users/:id/photo": "ADMIN PETUGAS PERAWAT DOKTER APOTEKER",
+	// Semua role boleh berlangganan, tapi hanya menerima notifikasi tenant-nya sendiri.
+	"GET /api/v1/notifications/stream": "ADMIN PETUGAS PERAWAT DOKTER APOTEKER",
+	// Rekam medis lengkap dalam format FHIR, termasuk NIK dan diagnosis.
+	"GET /api/v1/visits/:id/fhir":       "ADMIN DOKTER",
+	"POST /api/v1/visits/:id/satusehat": "ADMIN DOKTER",
 }
 
 func TestRBACMatrix(t *testing.T) {
@@ -49,7 +57,7 @@ func TestRBACMatrix(t *testing.T) {
 	roles := []string{middleware.RoleAdmin, middleware.RolePetugas, middleware.RolePerawat, middleware.RoleDokter, middleware.RoleApoteker, "ROLE_LAIN"}
 	checked := map[string]bool{}
 
-	for _, build := range []func(Config) (*gin.Engine, error){MasterRouter, VisitRouter, MedicalRouter} {
+	for _, build := range []func(Config) (*gin.Engine, error){MasterRouter, VisitRouter, MedicalRouter, NotificationRouter} {
 		router, err := build(s.cfg)
 		if err != nil {
 			t.Fatal(err)
@@ -104,6 +112,12 @@ func containsWord(list, word string) bool { return slices.Contains(strings.Field
 // serveOnce menjalankan satu request langsung ke router dan mengembalikan status HTTP-nya.
 func serveOnce(h http.Handler, method, path, body string, headers map[string]string) int {
 	req := httptest.NewRequest(method, path, strings.NewReader(body))
+	if strings.HasSuffix(path, "/stream") {
+		// Stream SSE tidak pernah selesai sendiri; diputus setelah sebentar untuk membaca status awalnya.
+		ctx, cancel := context.WithTimeout(req.Context(), 100*time.Millisecond)
+		defer cancel()
+		req = req.WithContext(ctx)
+	}
 	for k, v := range headers {
 		req.Header.Set(k, v)
 	}

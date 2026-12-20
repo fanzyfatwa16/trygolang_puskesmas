@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/google/uuid"
@@ -28,6 +29,7 @@ var (
 const (
 	maxPersonNameLength     = 150
 	maxPhoneLength          = 20
+	maxAddressLength        = 500
 	maxClinicCodeLength     = 20
 	maxClinicNameLength     = 100
 	maxSIPNumberLength      = 50
@@ -40,6 +42,8 @@ type Service struct {
 	patientRepo PatientRepository
 	clinicRepo  ClinicRepository
 	doctorRepo  DoctorRepository
+	importRepo  ImportRepository // nil jika import CSV tidak dipasang
+	importing   sync.Map         // tenant yang sedang menjalankan import
 }
 
 // NewService membuat instance Service dengan injeksi repository interface.
@@ -99,67 +103,26 @@ func (s *Service) ValidateBPJS(req ValidateBPJSRequest) (*ValidateBPJSResponse, 
 
 // RegisterPatient memvalidasi input, memeriksa duplikasi per tenant, lalu menyimpan pasien baru.
 func (s *Service) RegisterPatient(ctx context.Context, rawTenant string, req CreatePatientRequest) (*Patient, error) {
-	nik := strings.TrimSpace(req.NIK)
-	fullName := strings.TrimSpace(req.FullName)
-	noBPJS := strings.TrimSpace(req.NoBPJS)
-	gender := strings.TrimSpace(req.Gender)
-	phone := strings.TrimSpace(req.Phone)
-	address := strings.TrimSpace(req.Address)
-
-	if err := validator.ValidateNIK(nik); err != nil {
-		return nil, fmt.Errorf("gagal validasi pasien: %w", err)
-	}
-	if err := validator.ValidateFullName(fullName); err != nil {
-		return nil, fmt.Errorf("gagal validasi pasien: %w", err)
-	}
-	if err := validator.ValidateMaxLength("full_name", fullName, maxPersonNameLength); err != nil {
-		return nil, fmt.Errorf("gagal validasi pasien: %w", err)
-	}
-	if err := validator.ValidateMaxLength("phone", phone, maxPhoneLength); err != nil {
-		return nil, fmt.Errorf("gagal validasi pasien: %w", err)
-	}
-	birthDate, err := validator.ValidateBirthDate(req.BirthDate)
+	patient, err := newPatient(req)
 	if err != nil {
-		return nil, fmt.Errorf("gagal validasi pasien: %w", err)
+		return nil, err
 	}
-	if err := validator.ValidateBPJSNumber(noBPJS); err != nil {
-		return nil, fmt.Errorf("gagal validasi pasien: %w", err)
-	}
-	if err := validator.ValidateGender(gender); err != nil {
-		return nil, fmt.Errorf("gagal validasi pasien: %w", err)
-	}
-
 	tenantID, err := s.resolveTenantID(ctx, rawTenant)
 	if err != nil {
 		return nil, err
 	}
+	patient.TenantID = tenantID
 
-	if existing, err := s.patientRepo.FindByNIK(ctx, tenantID, nik); err == nil && existing != nil {
+	if existing, err := s.patientRepo.FindByNIK(ctx, tenantID, patient.NIK); err == nil && existing != nil {
 		return nil, fmt.Errorf("gagal registrasi pasien: %w", ErrDuplicateNIK)
 	} else if err != nil && !errors.Is(err, ErrPatientNotFound) {
 		return nil, fmt.Errorf("gagal memeriksa NIK pasien: %w", err)
 	}
 
-	if existing, err := s.patientRepo.FindByBPJS(ctx, tenantID, noBPJS); err == nil && existing != nil {
+	if existing, err := s.patientRepo.FindByBPJS(ctx, tenantID, patient.NoBPJS); err == nil && existing != nil {
 		return nil, fmt.Errorf("gagal registrasi pasien: %w", ErrDuplicateBPJS)
 	} else if err != nil && !errors.Is(err, ErrPatientNotFound) {
 		return nil, fmt.Errorf("gagal memeriksa nomor BPJS pasien: %w", err)
-	}
-
-	now := time.Now().UTC()
-	patient := &Patient{
-		ID:         uuid.New(),
-		TenantID:   tenantID,
-		NIK:        nik,
-		NoBPJS:     noBPJS,
-		BPJSActive: true,
-		Gender:     gender,
-		FullName:   fullName,
-		BirthDate:  birthDate,
-		Phone:      phone,
-		Address:    address,
-		CreatedAt:  now,
-		UpdatedAt:  now,
 	}
 
 	if err := s.patientRepo.Create(ctx, patient); err != nil {
@@ -453,4 +416,77 @@ func ignoreNotFound(err error) error {
 		return nil
 	}
 	return err
+}
+
+// GetEncounterParties mengambil Puskesmas, pasien, dokter, dan poli satu kunjungan untuk pemetaan FHIR.
+// Pasien yang sudah dihapus (soft delete) dianggap tidak ditemukan.
+func (s *Service) GetEncounterParties(ctx context.Context, tenantID, patientID, doctorID, clinicID uuid.UUID) (contract.EncounterParties, error) {
+	var parties contract.EncounterParties
+	tenant, err := s.tenantRepo.FindByIDOrCode(ctx, tenantID.String())
+	if err != nil {
+		return parties, err
+	}
+	patient, err := s.patientRepo.FindByID(ctx, tenantID, patientID)
+	if err != nil {
+		return parties, err
+	}
+	doctor, err := s.doctorRepo.FindByID(ctx, tenantID, doctorID)
+	if err != nil {
+		return parties, err
+	}
+	clinic, err := s.clinicRepo.FindByID(ctx, tenantID, clinicID)
+	if err != nil {
+		return parties, err
+	}
+	parties.Organization = contract.Organization{ID: tenant.ID, Code: tenant.Code, Name: tenant.Name}
+	parties.Patient = contract.PatientIdentity{
+		ID: patient.ID, NIK: patient.NIK, NoBPJS: patient.NoBPJS,
+		FullName: patient.FullName, Gender: patient.Gender, BirthDate: patient.BirthDate,
+	}
+	parties.Practitioner = contract.Practitioner{ID: doctor.ID, FullName: doctor.FullName, SIPNumber: doctor.SIPNumber}
+	parties.Location = contract.Location{ID: clinic.ID, Code: clinic.Code, Name: clinic.Name}
+	return parties, nil
+}
+
+// newPatient memvalidasi dan merapikan data pasien baru. Dipakai bersama oleh POST /patients dan
+// import CSV, sehingga aturan keduanya selalu sama. TenantID diisi oleh pemanggil.
+func newPatient(req CreatePatientRequest) (*Patient, error) {
+	nik := strings.TrimSpace(req.NIK)
+	fullName := strings.TrimSpace(req.FullName)
+	noBPJS := strings.TrimSpace(req.NoBPJS)
+	gender := strings.ToUpper(strings.TrimSpace(req.Gender))
+	phone := strings.TrimSpace(req.Phone)
+	address := strings.TrimSpace(req.Address)
+
+	if err := validator.ValidateNIK(nik); err != nil {
+		return nil, fmt.Errorf("gagal validasi pasien: %w", err)
+	}
+	if err := validator.ValidateFullName(fullName); err != nil {
+		return nil, fmt.Errorf("gagal validasi pasien: %w", err)
+	}
+	if err := validator.ValidateMaxLength("full_name", fullName, maxPersonNameLength); err != nil {
+		return nil, fmt.Errorf("gagal validasi pasien: %w", err)
+	}
+	if err := validator.ValidateMaxLength("phone", phone, maxPhoneLength); err != nil {
+		return nil, fmt.Errorf("gagal validasi pasien: %w", err)
+	}
+	if err := validator.ValidateMaxLength("address", address, maxAddressLength); err != nil {
+		return nil, fmt.Errorf("gagal validasi pasien: %w", err)
+	}
+	birthDate, err := validator.ValidateBirthDate(req.BirthDate)
+	if err != nil {
+		return nil, fmt.Errorf("gagal validasi pasien: %w", err)
+	}
+	if err := validator.ValidateBPJSNumber(noBPJS); err != nil {
+		return nil, fmt.Errorf("gagal validasi pasien: %w", err)
+	}
+	if err := validator.ValidateGender(gender); err != nil {
+		return nil, fmt.Errorf("gagal validasi pasien: %w", err)
+	}
+
+	now := time.Now().UTC()
+	return &Patient{
+		ID: uuid.New(), NIK: nik, NoBPJS: noBPJS, BPJSActive: true, Gender: gender, FullName: fullName,
+		BirthDate: birthDate, Phone: phone, Address: address, CreatedAt: now, UpdatedAt: now,
+	}, nil
 }

@@ -8,6 +8,7 @@ import (
 	"GoLang/pkg/validator"
 	"context"
 	"errors"
+	"time"
 
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
@@ -17,6 +18,8 @@ import (
 var GRPCPolicy = grpcx.Policy{
 	visitv1.VisitService_GetVisitState_FullMethodName:     {middleware.RoleDokter},
 	visitv1.VisitService_UpdateVisitStatus_FullMethodName: {middleware.RoleDokter},
+	// Untuk pemetaan FHIR di medical-svc: dokter dan admin yang boleh melihat atau mengirim rekam medis.
+	visitv1.VisitService_GetVisitRecord_FullMethodName: {middleware.RoleAdmin, middleware.RoleDokter},
 }
 
 // GRPCServer melayani panggilan gRPC dari service lain.
@@ -53,6 +56,31 @@ func (g *GRPCServer) UpdateVisitStatus(ctx context.Context, req *visitv1.UpdateV
 		return nil, toStatus(ctx, err)
 	}
 	return &visitv1.UpdateVisitStatusResponse{Status: req.GetStatus()}, nil
+}
+
+// GetVisitRecord menjawab kunjungan beserta TTV-nya untuk medical-svc.
+func (g *GRPCServer) GetVisitRecord(ctx context.Context, req *visitv1.GetVisitRecordRequest) (*visitv1.GetVisitRecordResponse, error) {
+	visitID, err := validator.ValidateUUID(req.GetVisitId())
+	if err != nil {
+		return nil, toStatus(ctx, err)
+	}
+	r, err := g.svc.GetVisitRecord(ctx, grpcx.TenantID(ctx), visitID)
+	if err != nil {
+		return nil, toStatus(ctx, err)
+	}
+	resp := &visitv1.GetVisitRecordResponse{
+		VisitId: r.ID.String(), PatientId: r.PatientID.String(), DoctorId: r.DoctorID.String(), ClinicId: r.ClinicID.String(),
+		Status: r.Status, QueueCode: r.QueueCode,
+		RegisteredAt: r.RegisteredAt.UTC().Format(time.RFC3339), UpdatedAt: r.UpdatedAt.UTC().Format(time.RFC3339),
+	}
+	if v := r.VitalSign; v != nil {
+		resp.VitalSign = &visitv1.VitalSign{
+			ChiefComplaint: v.ChiefComplaint, SystolicBp: int32(v.SystolicBP), DiastolicBp: int32(v.DiastolicBP),
+			TemperatureC: v.TemperatureC, WeightKg: v.WeightKg, HeightCm: v.HeightCm,
+			RecordedAt: v.RecordedAt.UTC().Format(time.RFC3339),
+		}
+	}
+	return resp, nil
 }
 
 // toStatus mengubah error bisnis menjadi kode gRPC, setara 400, 404, 409, dan 500 pada HTTP.

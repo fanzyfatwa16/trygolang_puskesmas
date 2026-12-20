@@ -436,6 +436,140 @@ Token yang ditempel di Swagger hilang saat halaman di-refresh. Ini disengaja, su
 
 ---
 
+## 13. Notifikasi real-time (notification-svc)
+
+**Persiapan:** jalankan notification-svc di terminal sendiri, lalu **restart visit-svc dan medical-svc** supaya mereka tahu alamat notification-svc:
+
+```powershell
+go run ./cmd/notification-svc   # port 8084 (HTTP) dan 9084 (gRPC)
+```
+
+**Cara berlangganan di Postman:** buat tab baru `GET http://localhost:8084/api/v1/notifications/stream`, Bearer Token sesuai kolom **Berlangganan sebagai**, lalu Send. Request-nya **tidak selesai-selesai**, itu memang benar: Postman menampilkan event satu per satu di bagian Response. Biarkan tab itu terbuka, lalu kirim request lain dari tab lain.
+
+Alternatif di PowerShell (pakai `curl.exe`, bukan `curl`):
+
+```powershell
+curl.exe -N -H "Authorization: Bearer TOKEN_DI_SINI" http://localhost:8084/api/v1/notifications/stream
+```
+
+| | ID | Jenis | Berlangganan sebagai | Yang dilakukan | Harus keluar di stream |
+|---|---|---|---|---|---|
+| [ ] | N-01 | ✅ | perawat_menteng | Buka stream | Event `connected` `terhubung ke notifikasi Puskesmas` |
+| [ ] | N-02 | ✅ | perawat_menteng | Dari tab lain, daftarkan kunjungan baru (bagian 3) | Event `VISIT_REGISTERED` dengan nomor antrean, mis. `A-001` |
+| [ ] | N-03 | ✅ | perawat_menteng | Isi TTV kunjungan itu (bagian 4) | Event `TTV_DONE` |
+| [ ] | N-04 | ✅ | perawat_menteng | Isi diagnosis (bagian 5) | Event `VISIT_EXAMINED` |
+| [ ] | N-05 | ✅ | perawat_menteng | Terbitkan resep (bagian 6) | Event `MEDICAL_RECORD_FINALIZED` `Resep terbit, pasien dapat menuju apotek` |
+| [ ] | N-06 | ✅ | perawat_menteng | Perhatikan isi semua event N-02 s.d. N-05 | Tidak ada nama, NIK, atau diagnosis pasien, hanya nomor antrean dan `visit_id` |
+| [ ] | N-07 | ❌ | admin_gambir | Buka stream di tab lain, lalu ulangi N-02 dengan akun Menteng | Stream Gambir hanya berisi `connected`, notifikasi Menteng **tidak** masuk |
+| [ ] | N-08 | ❌ | – | Buka stream tanpa token (Authorization: No Auth) | **401** `autentikasi diperlukan` |
+| [ ] | N-09 | ❌ | perawat_menteng | Tambah header `X-Tenant-ID: 22222222-2222-2222-2222-222222222222` | **403** |
+| [ ] | N-10 | ✅ | – | Matikan notification-svc (`Ctrl + C`), lalu daftarkan kunjungan baru | Pendaftaran tetap **201** dan cepat, hanya notifikasinya yang hilang |
+| [ ] | N-11 | ✅ | – | `GET http://localhost:8084/api/v1/health` (nyalakan lagi dulu) | **200**, `database` berisi `NOT_USED` |
+
+Kenapa N-10 penting: notifikasi itu pelengkap. Kalau notification-svc mati, pelayanan pasien tidak boleh ikut berhenti.
+
+Di stream juga akan muncul baris `: ping` tiap 15 detik. Itu tanda koneksi masih hidup, bukan error.
+
+---
+
+## 14. FHIR dan SATUSEHAT (simulasi)
+
+Data kunjungan disusun jadi format **HL7 FHIR** (bahasa standar rekam medis yang dipakai SATUSEHAT Kemenkes), lalu dikirim ke SATUSEHAT. Karena kita tidak punya akun SATUSEHAT asli, di laptop dipakai **simulator** di port 8085 yang meniru alamat dan jawaban SATUSEHAT.
+
+**Persiapan:**
+
+1. Pastikan `.env` sudah berisi `SATUSEHAT_BASE_URL`, `SATUSEHAT_CLIENT_ID`, dan `SATUSEHAT_CLIENT_SECRET` (contohnya ada di `.env.example`).
+2. Jalankan simulator di terminal baru:
+
+   ```powershell
+   go run ./cmd/satusehat-sim   # port 8085
+   ```
+
+3. **Restart master-svc, visit-svc, dan medical-svc**, karena ketiganya punya kode baru.
+
+Siapkan satu kunjungan yang sudah **COMPLETED**: daftar → TTV → diagnosis → resep (bagian 3 sampai 6), lalu simpan `visit_id`-nya.
+
+| | ID | Jenis | Login sebagai | Request | Harus keluar |
+|---|---|---|---|---|---|
+| [ ] | FH-01 | ✅ | dokter_menteng | `GET http://localhost:8083/api/v1/visits/{{visit_id}}/fhir` | **200** `Bundle FHIR berhasil disusun` |
+| [ ] | FH-02 | ✅ | dokter_menteng | Lihat isi FH-01, cari resource `Patient` | Ada 2 `identifier`: NIK (`https://fhir.kemkes.go.id/id/nik`) dan no BPJS (`http://fhir.kemkes.go.id/id/bpjs`) |
+| [ ] | FH-03 | ✅ | dokter_menteng | Lihat isi FH-01 | Ada `Encounter` status `finished`, 5 `Observation` (TTV), `Condition` kode `J00`, dan `MedicationRequest` |
+| [ ] | FH-04 | ✅ | admin_menteng | Sama seperti FH-01 | **200** |
+| [ ] | FH-05 | ❌ | perawat_menteng | Sama seperti FH-01 | **403**: data lengkap berisi NIK dan diagnosis, hanya untuk ADMIN dan DOKTER |
+| [ ] | FH-06 | ❌ | admin_gambir | Sama seperti FH-01 | **404** `kunjungan tidak ditemukan` |
+| [ ] | SS-01 | ❌ | dokter_menteng | `POST http://localhost:8083/api/v1/visits/{id}/satusehat` dengan `{id}` kunjungan yang **belum** ada resepnya | **409** `hanya kunjungan berstatus COMPLETED ...` |
+| [ ] | SS-02 | ✅ | dokter_menteng | `POST http://localhost:8083/api/v1/visits/{{visit_id}}/satusehat` (tanpa body) | **201** `kunjungan berhasil dikirim ke SATUSEHAT`, ada `patient_ihs` dan `encounter_id`. Simpan `encounter_id` |
+| [ ] | SS-03 | ❌ | admin_menteng | Kirim SS-02 sekali lagi | **409** `kunjungan ini sudah dikirim ke SATUSEHAT (encounter_id ...)` |
+| [ ] | SS-04 | ❌ | apoteker_menteng | Sama seperti SS-02 | **403** |
+| [ ] | SS-05 | ✅ | admin_menteng | `GET http://localhost:8081/api/v1/audit-logs?action=SEND_SATUSEHAT` | **200**, pengiriman SS-02 tercatat |
+| [ ] | SS-06 | ❌ | dokter_menteng | Buat pasien baru dengan NIK berawalan **99** (mis. `9971010101900001`), selesaikan kunjungannya, lalu kirim | **422** `pasien belum terdaftar di SATUSEHAT` |
+| [ ] | SS-07 | ❌ | dokter_menteng | Matikan simulator (`Ctrl + C`), selesaikan kunjungan lain, lalu kirim | **503** `SATUSEHAT sedang tidak dapat dihubungi, coba lagi` |
+| [ ] | SS-08 | ✅ | dokter_menteng | Nyalakan lagi simulator, kirim ulang kunjungan SS-07 | **201**: kiriman yang gagal boleh diulang |
+
+### 14.1 Mengintip isi simulator (opsional)
+
+Ini meniru cara aplikasi kita bicara dengan SATUSEHAT: minta token dulu, baru ambil data.
+
+1. `POST http://localhost:8085/oauth2/v1/accesstoken?grant_type=client_credentials`, Body → **x-www-form-urlencoded**: `client_id` dan `client_secret` sesuai `.env`. Simpan `access_token`.
+2. `GET http://localhost:8085/fhir-r4/v1/Encounter/{{encounter_id}}`, Bearer Token = token dari langkah 1. Hasilnya Encounter yang dikirim di SS-02, dengan `subject` berisi `Patient/P...` (nomor IHS).
+
+Kalau `client_secret` salah di langkah 1, hasilnya **401**. Begitu juga di SATUSEHAT asli.
+
+---
+
+## 15. Import pasien dari CSV (bonus)
+
+Banyak pasien bisa didaftarkan sekaligus dari satu file CSV, hanya oleh **ADMIN**. Baris yang salah tidak menggagalkan baris lain: hasilnya berupa ringkasan berapa yang masuk, berapa yang gagal, dan alasannya per baris.
+
+**Persiapan:** restart master-svc (ada kode baru).
+
+**Cara kirim file di Postman:**
+
+1. `POST http://localhost:8081/api/v1/patients/import`, Bearer Token = token **admin_menteng**.
+2. Tab **Body** → pilih **form-data**.
+3. Isi kolom **Key** dengan `file`, lalu arahkan kursor ke kolom itu dan ubah jenisnya dari **Text** ke **File** (menu kecil di kanan kolom Key).
+4. Di kolom **Value** klik **Select Files** → pilih `docs/contoh/import_pasien.csv` dari folder proyek.
+5. **Send**.
+
+File contoh berisi 9 pasien, 5 di antaranya sengaja salah:
+
+| Baris | Isi | Hasil |
+|---|---|---|
+| 2, 3, 4, 10 | Data benar | Masuk |
+| 5 | NIK cuma 5 digit | Gagal: NIK harus 16 digit |
+| 6 | Tanggal lahir `1990-13-40` | Gagal: format tanggal |
+| 7 | Jenis kelamin `X` | Gagal: harus L atau P |
+| 8 | NIK sama dengan baris 2 | Gagal: `NIK sama dengan baris 2` |
+| 9 | NIK pasien contoh yang sudah ada di database | Gagal: `NIK atau nomor BPJS sudah terdaftar di Puskesmas ini` |
+
+| | ID | Jenis | Login sebagai | Yang dilakukan | Harus keluar |
+|---|---|---|---|---|---|
+| [ ] | IM-01 | ✅ | admin_menteng | Kirim `import_pasien.csv` | **200** `import pasien selesai, sebagian baris gagal`, `imported` 4, `failed` 5, `errors` urut per baris. NIK di `errors` disamarkan (`3171********0001`) |
+| [ ] | IM-02 | ✅ | admin_menteng | `POST http://localhost:8081/api/v1/patients/search`, body `{"nik": "3171990000000009"}` | **200**, pasien Indah Santoso ada |
+| [ ] | IM-03 | ❌ | admin_menteng | Kirim file yang sama sekali lagi | **200**, `imported` 0: semua baris sudah terdaftar, tidak ada data ganda |
+| [ ] | IM-04 | ❌ | admin_gambir | Cari NIK `3171990000000009` seperti IM-02 | **404**: pasien hasil import hanya milik Puskesmas Menteng |
+| [ ] | IM-05 | ✅ | admin_menteng | `GET http://localhost:8081/api/v1/audit-logs?action=IMPORT_PATIENTS` | **200**, tercatat jumlah total/berhasil/gagal (tanpa NIK) |
+| [ ] | IM-06 | ❌ | loket_menteng | Kirim `import_pasien.csv` | **403** |
+| [ ] | IM-07 | ❌ | admin_menteng | Kirim file `.txt` atau `.xlsx` | **400** `file harus berekstensi .csv ...` |
+| [ ] | IM-08 | ❌ | admin_menteng | Kirim dengan Key `berkas` (bukan `file`) | **400** `kirim file sebagai form-data dengan key "file" ...` |
+| [ ] | IM-09 | ❌ | admin_menteng | Buat CSV yang baris pertamanya `nama,umur` | **400** `baris pertama CSV harus berisi judul kolom ...` |
+| [ ] | IM-10 | ❌ | admin_menteng | Buat CSV yang hanya berisi baris judul | **400** `file CSV tidak berisi data pasien` |
+| [ ] | IM-11 | ❌ | admin_menteng | Kirim file lebih dari 20 MB | **413** `file terlalu besar` |
+
+**Aturan file:** baris pertama wajib berisi judul kolom `nik,no_bpjs,full_name,birth_date,gender`, boleh ditambah `phone` dan `address`, urutannya bebas. Tanggal lahir berformat `YYYY-MM-DD`, jenis kelamin `L` atau `P`. Maksimal 20 MB dan 100.000 baris per file. Simpan dari Excel dengan **Save As → CSV UTF-8**.
+
+### 15.1 Uji 100 ribu pasien (opsional)
+
+Buat file berisi 100.000 pasien palsu (sekitar 7,6 MB):
+
+```powershell
+go run ./scripts/gencsv -n 100000 -o pasien_100rb.csv -prefix 317290
+```
+
+Kirim file itu seperti IM-01. Di laptop ini hasilnya **200** dengan `imported` 100000 dalam sekitar 6 detik; lihat `duration_ms` dan `workers` di respons. Kirim sekali lagi: `imported` 0, `failed` 100000, dan `errors_truncated` true, karena yang ditampilkan hanya 100 kesalahan pertama. Untuk mengulang, ganti `-prefix` dengan 6 angka lain. Hapus `pasien_100rb.csv` setelah selesai, jangan di-commit.
+
+---
+
 ## Mau mengulang dari awal?
 
 1. Ganti `nik` dan `no_bpjs` dengan angka baru (tetap 16 dan 13 digit), juga di P-04, P-07, dan P-08. Data lama sudah tersimpan.
@@ -453,3 +587,4 @@ Token yang ditempel di Swagger hilang saat halaman di-refresh. Ini disengaja, su
 | `format UUID tidak valid` | `patient_id` atau `visit_id` belum tersimpan: cek Globals |
 | `Could not send request` / `ECONNREFUSED` | Service di port itu belum menyala |
 | 503 | Service lain yang dibutuhkan sedang mati |
+| SS-02 jadi 503 `integrasi SATUSEHAT belum dikonfigurasi` | `SATUSEHAT_BASE_URL` di `.env` kosong, atau medical-svc belum di-restart |

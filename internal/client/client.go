@@ -4,12 +4,16 @@ package client
 import (
 	"GoLang/internal/contract"
 	"GoLang/internal/pb/masterv1"
+	"GoLang/internal/pb/notificationv1"
 	"GoLang/internal/pb/visitv1"
 	"GoLang/pkg/grpcx"
+	"GoLang/pkg/middleware"
 	"context"
 	"fmt"
+	"time"
 
 	"github.com/google/uuid"
+	"go.uber.org/zap"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
@@ -88,4 +92,104 @@ func visitError(err error) error {
 // unavailable membungkus kegagalan jaringan dan kode tak terduga menjadi ErrUnavailable.
 func unavailable(service string, err error) error {
 	return fmt.Errorf("%w: %s: %v", contract.ErrUnavailable, service, err)
+}
+
+// NotificationClient memenuhi contract.Notifier dengan memanggil notification-svc.
+type NotificationClient struct {
+	rpc notificationv1.NotificationServiceClient
+}
+
+// NewNotificationClient membuat client untuk notification-svc.
+func NewNotificationClient(conn grpc.ClientConnInterface) *NotificationClient {
+	return &NotificationClient{rpc: notificationv1.NewNotificationServiceClient(conn)}
+}
+
+// Notify mengirim event di goroutine terpisah, sehingga response ke pengguna tidak menunggu
+// notification-svc. Batas waktunya 5 detik (dari grpcx.Dial); jika gagal, cukup dicatat di log.
+func (n *NotificationClient) Notify(ctx context.Context, e contract.Event) {
+	// WithoutCancel: event tetap terkirim walaupun request HTTP-nya sudah selesai,
+	// sambil tetap membawa role dan correlation ID dari request asal.
+	ctx = grpcx.WithTenant(context.WithoutCancel(ctx), e.TenantID)
+	req := &notificationv1.PublishEventRequest{
+		Event: e.Type, Message: e.Message, VisitId: e.VisitID.String(), QueueCode: e.QueueCode,
+	}
+	go func() {
+		if _, err := n.rpc.PublishEvent(ctx, req); err != nil {
+			zap.L().Warn("notification_failed", zap.String("event", e.Type),
+				zap.String("correlation_id", middleware.CorrelationIDFromContext(ctx)), zap.Error(err))
+		}
+	}()
+}
+
+// GetEncounterParties meminta master-svc data Puskesmas, pasien, dokter, dan poli satu kunjungan.
+func (m *MasterClient) GetEncounterParties(ctx context.Context, tenantID, patientID, doctorID, clinicID uuid.UUID) (contract.EncounterParties, error) {
+	resp, err := m.rpc.GetEncounterParties(grpcx.WithTenant(ctx, tenantID), &masterv1.GetEncounterPartiesRequest{
+		PatientId: patientID.String(), DoctorId: doctorID.String(), ClinicId: clinicID.String(),
+	})
+	if status.Code(err) == codes.NotFound {
+		return contract.EncounterParties{}, contract.ErrMasterDataNotFound
+	}
+	if err != nil {
+		return contract.EncounterParties{}, unavailable("master-svc", err)
+	}
+	// Jawaban service lain tetap diperiksa: ID dan tanggal yang rusak dianggap service bermasalah.
+	var parsed [4]uuid.UUID
+	for i, raw := range []string{resp.GetOrganization().GetId(), resp.GetPatient().GetId(), resp.GetPractitioner().GetId(), resp.GetLocation().GetId()} {
+		if parsed[i], err = uuid.Parse(raw); err != nil {
+			return contract.EncounterParties{}, unavailable("master-svc", err)
+		}
+	}
+	birth, err := time.Parse(time.DateOnly, resp.GetPatient().GetBirthDate())
+	if err != nil {
+		return contract.EncounterParties{}, unavailable("master-svc", err)
+	}
+	p := resp.GetPatient()
+	return contract.EncounterParties{
+		Organization: contract.Organization{ID: parsed[0], Code: resp.GetOrganization().GetCode(), Name: resp.GetOrganization().GetName()},
+		Patient: contract.PatientIdentity{
+			ID: parsed[1], NIK: p.GetNik(), NoBPJS: p.GetNoBpjs(), FullName: p.GetFullName(), Gender: p.GetGender(), BirthDate: birth,
+		},
+		Practitioner: contract.Practitioner{ID: parsed[2], FullName: resp.GetPractitioner().GetFullName(), SIPNumber: resp.GetPractitioner().GetSipNumber()},
+		Location:     contract.Location{ID: parsed[3], Code: resp.GetLocation().GetCode(), Name: resp.GetLocation().GetName()},
+	}, nil
+}
+
+// GetVisitRecord meminta visit-svc data kunjungan beserta TTV-nya.
+func (v *VisitClient) GetVisitRecord(ctx context.Context, tenantID, visitID uuid.UUID) (contract.VisitRecord, error) {
+	resp, err := v.rpc.GetVisitRecord(grpcx.WithTenant(ctx, tenantID), &visitv1.GetVisitRecordRequest{VisitId: visitID.String()})
+	if err != nil {
+		return contract.VisitRecord{}, visitError(err)
+	}
+	bad := func(err error) (contract.VisitRecord, error) {
+		return contract.VisitRecord{}, unavailable("visit-svc", err)
+	}
+	var ids [4]uuid.UUID
+	for i, raw := range []string{resp.GetVisitId(), resp.GetPatientId(), resp.GetDoctorId(), resp.GetClinicId()} {
+		if ids[i], err = uuid.Parse(raw); err != nil {
+			return bad(err)
+		}
+	}
+	registered, err := time.Parse(time.RFC3339, resp.GetRegisteredAt())
+	if err != nil {
+		return bad(err)
+	}
+	updated, err := time.Parse(time.RFC3339, resp.GetUpdatedAt())
+	if err != nil {
+		return bad(err)
+	}
+	r := contract.VisitRecord{
+		ID: ids[0], PatientID: ids[1], DoctorID: ids[2], ClinicID: ids[3], Status: resp.GetStatus(),
+		QueueCode: resp.GetQueueCode(), RegisteredAt: registered, UpdatedAt: updated,
+	}
+	if ttv := resp.GetVitalSign(); ttv != nil {
+		recorded, err := time.Parse(time.RFC3339, ttv.GetRecordedAt())
+		if err != nil {
+			return bad(err)
+		}
+		r.VitalSign = &contract.VitalSignRecord{
+			ChiefComplaint: ttv.GetChiefComplaint(), SystolicBP: int(ttv.GetSystolicBp()), DiastolicBP: int(ttv.GetDiastolicBp()),
+			TemperatureC: ttv.GetTemperatureC(), WeightKg: ttv.GetWeightKg(), HeightCm: ttv.GetHeightCm(), RecordedAt: recorded,
+		}
+	}
+	return r, nil
 }

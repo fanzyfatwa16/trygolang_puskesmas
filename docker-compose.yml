@@ -1,4 +1,4 @@
-# Menjalankan PostgreSQL dan 3 microservice:
+# Menjalankan PostgreSQL, MinIO, 4 microservice, dan simulator SATUSEHAT:
 #   docker compose up -d --build
 # Versi lama (semua jadi satu di port 8080):
 #   docker compose --profile monolith up -d --build api
@@ -29,6 +29,7 @@ x-env: &env
   INTERNAL_SERVICE_KEY: ${INTERNAL_SERVICE_KEY:?INTERNAL_SERVICE_KEY wajib diisi di file .env}
   MASTER_GRPC_ADDR: master-svc:9081
   VISIT_GRPC_ADDR: visit-svc:9082
+  NOTIFICATION_GRPC_ADDR: notification-svc:9084
 
 services:
   postgres:
@@ -118,11 +119,49 @@ services:
     environment:
       <<: *env
       MEDICAL_SVC_PORT: "8083"
+      # Di Docker, SATUSEHAT diganti simulator satusehat-sim. Untuk SATUSEHAT asli, isi alamat https resminya.
+      SATUSEHAT_BASE_URL: ${SATUSEHAT_DOCKER_URL:-http://satusehat-sim:8085}
+      SATUSEHAT_ALLOWED_HOSTS: satusehat-sim
+      SATUSEHAT_CLIENT_ID: ${SATUSEHAT_CLIENT_ID:-puskesmas-menteng}
+      SATUSEHAT_CLIENT_SECRET: ${SATUSEHAT_CLIENT_SECRET:?SATUSEHAT_CLIENT_SECRET wajib diisi di file .env}
     ports:
       - "127.0.0.1:8083:8083"
     healthcheck:
       <<: *health
       test: [ "CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8083/api/v1/health" ]
+
+  # Notifikasi real-time (SSE). Tidak memakai database; menerima event dari visit-svc dan medical-svc lewat gRPC.
+  notification-svc:
+    <<: *service
+    container_name: notification-svc
+    command: [ "notification-svc" ]
+    environment:
+      <<: *env
+      NOTIFICATION_SVC_PORT: "8084"
+    ports:
+      - "127.0.0.1:8084:8084"
+      - "127.0.0.1:9084:9084"
+    healthcheck:
+      <<: *health
+      test: [ "CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8084/api/v1/health" ]
+
+  # Tiruan API SATUSEHAT untuk latihan. Tidak memakai database dan tidak boleh jalan di production.
+  satusehat-sim:
+    build: .
+    image: puskesmas-api:local
+    restart: unless-stopped
+    container_name: satusehat-sim
+    command: [ "satusehat-sim" ]
+    environment:
+      APP_ENV: ${APP_ENV:-development}
+      SATUSEHAT_SIM_PORT: "8085"
+      SATUSEHAT_CLIENT_ID: ${SATUSEHAT_CLIENT_ID:-puskesmas-menteng}
+      SATUSEHAT_CLIENT_SECRET: ${SATUSEHAT_CLIENT_SECRET:?SATUSEHAT_CLIENT_SECRET wajib diisi di file .env}
+    ports:
+      - "127.0.0.1:8085:8085"
+    healthcheck:
+      <<: *health
+      test: [ "CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8085/health" ]
 
   # Versi semua jadi satu dari Hari 1-2, hanya jalan jika diminta dengan --profile monolith
   api:

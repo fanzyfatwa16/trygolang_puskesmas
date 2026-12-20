@@ -3,6 +3,7 @@ package database
 import (
 	"fmt"
 	"os"
+	"regexp"
 	"time"
 	// Data zona waktu ikut dibenamkan ke binary, karena image alpine tidak punya Asia/Jakarta.
 	_ "time/tzdata"
@@ -44,11 +45,21 @@ func ConnectPostgresFromEnv() (*gorm.DB, error) {
 	return db, nil
 }
 
-// zapWriter meneruskan log GORM ke Zap.
+// sqlLiteral menangkap teks dalam tanda kutip tunggal di SQL, termasuk kutip yang di-escape dengan dua kutip.
+var sqlLiteral = regexp.MustCompile(`'(?:[^']|'')*'`)
+
+// zapWriter meneruskan log GORM ke Zap. Semua teks dalam tanda kutip diganti '?': GORM tetap
+// menuliskan nilai parameter pada jalur .Scan() walaupun ParameterizedQueries aktif, dan nilai itu
+// bisa berupa NIK, nomor BPJS, atau nama pasien.
 type zapWriter struct{}
 
 func (zapWriter) Printf(format string, args ...any) {
-	zap.L().Warn("database", zap.String("detail", fmt.Sprintf(format, args...)))
+	zap.L().Warn("database", zap.String("detail", RedactSQL(fmt.Sprintf(format, args...))))
+}
+
+// RedactSQL mengganti semua nilai teks di SQL dengan '?' agar aman dicatat ke log.
+func RedactSQL(s string) string {
+	return sqlLiteral.ReplaceAllString(s, "'?'")
 }
 
 // newGormLogger membuat logger GORM yang tidak mencatat nilai parameter query (NIK, BPJS, dll.).

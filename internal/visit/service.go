@@ -15,14 +15,27 @@ var wib = time.FixedZone("WIB", 7*60*60)
 
 // Service mengelola aturan bisnis kunjungan pasien.
 type Service struct {
-	repo   Repository
-	master MasterReader
-	now    func() time.Time
+	repo     Repository
+	master   MasterReader
+	now      func() time.Time
+	notifier contract.Notifier // nil berarti tidak mengirim notifikasi
 }
 
 // NewService membuat instance Service dengan injeksi repository dan kontrak data master.
 func NewService(repo Repository, master MasterReader) *Service {
 	return &Service{repo: repo, master: master, now: time.Now}
+}
+
+// SetNotifier memasang pengirim notifikasi. Tanpa ini, service tetap berjalan tanpa notifikasi.
+func (s *Service) SetNotifier(n contract.Notifier) *Service {
+	s.notifier = n
+	return s
+}
+
+func (s *Service) notify(ctx context.Context, e contract.Event) {
+	if s.notifier != nil {
+		s.notifier.Notify(ctx, e)
+	}
 }
 
 // RegisterVisit mendaftarkan kunjungan hari ini dan menerbitkan nomor antrean.
@@ -74,6 +87,10 @@ func (s *Service) RegisterVisit(ctx context.Context, rawTenant string, req Creat
 	if err != nil {
 		return nil, nil, fmt.Errorf("gagal mendaftarkan kunjungan: %w", err)
 	}
+	s.notify(ctx, contract.Event{
+		TenantID: tenantID, Type: contract.EventVisitRegistered, VisitID: v.ID, QueueCode: q.QueueCode,
+		Message: "Pasien baru terdaftar dengan nomor antrean " + q.QueueCode,
+	})
 	return v, q, nil
 }
 
@@ -99,6 +116,10 @@ func (s *Service) RecordVitalSign(ctx context.Context, rawTenant, rawVisitID str
 	if err != nil {
 		return nil, fmt.Errorf("gagal mencatat TTV: %w", err)
 	}
+	s.notify(ctx, contract.Event{
+		TenantID: tenantID, Type: contract.EventTTVDone, VisitID: visitID, QueueCode: detail.Queue.QueueCode,
+		Message: "TTV antrean " + detail.Queue.QueueCode + " selesai, pasien siap diperiksa dokter",
+	})
 	return detail, nil
 }
 
@@ -161,4 +182,24 @@ func (s *Service) UpdateVisitStatus(ctx context.Context, tenantID, visitID uuid.
 		return contract.ErrInvalidTransition
 	}
 	return s.repo.UpdateStatus(ctx, tenantID, visitID, from, newStatus)
+}
+
+// GetVisitRecord menjawab kunjungan beserta TTV-nya untuk pemetaan FHIR di modul medical.
+func (s *Service) GetVisitRecord(ctx context.Context, tenantID, visitID uuid.UUID) (contract.VisitRecord, error) {
+	detail, err := s.repo.FindDetail(ctx, tenantID, visitID)
+	if err != nil {
+		return contract.VisitRecord{}, fmt.Errorf("gagal mengambil kunjungan: %w", err)
+	}
+	v := detail.Visit
+	record := contract.VisitRecord{
+		ID: v.ID, PatientID: v.PatientID, DoctorID: v.DoctorID, ClinicID: v.ClinicID, Status: v.Status,
+		QueueCode: detail.Queue.QueueCode, RegisteredAt: v.CreatedAt, UpdatedAt: v.UpdatedAt,
+	}
+	if ttv := detail.VitalSign; ttv != nil {
+		record.VitalSign = &contract.VitalSignRecord{
+			ChiefComplaint: ttv.ChiefComplaint, SystolicBP: ttv.SystolicBP, DiastolicBP: ttv.DiastolicBP,
+			TemperatureC: ttv.TemperatureC, WeightKg: ttv.WeightKg, HeightCm: ttv.HeightCm, RecordedAt: ttv.CreatedAt,
+		}
+	}
+	return record, nil
 }

@@ -3,13 +3,14 @@ info:
   title: Puskesmas API
   version: 1.0.0
   description: |
-    API Sistem Informasi Pelayanan Puskesmas, terdiri dari 3 service:
+    API Sistem Informasi Pelayanan Puskesmas, terdiri dari 4 service:
 
     | Service | Port | Isi |
     |---|---|---|
     | master-svc | 8081 | login, akun dan foto, pasien, poli, dokter, audit |
     | visit-svc | 8082 | pendaftaran kunjungan, antrean, TTV |
-    | medical-svc | 8083 | diagnosis, resep |
+    | medical-svc | 8083 | diagnosis, resep, FHIR dan kirim SATUSEHAT |
+    | notification-svc | 8084 | notifikasi real-time (SSE) |
 
     **Cara mencoba:**
     1. Jalankan `POST /auth/login` (misalnya `loket_menteng` / `Puskesmas123!`).
@@ -38,6 +39,10 @@ tags:
     description: visit-svc, port 8082.
   - name: Pemeriksaan
     description: medical-svc, port 8083.
+  - name: SATUSEHAT
+    description: Pemetaan HL7 FHIR dan pengiriman ke SATUSEHAT (medical-svc, port 8083).
+  - name: Notifikasi
+    description: notification-svc, port 8084.
 
 security:
   - bearerAuth: []
@@ -51,6 +56,8 @@ paths:
         description: visit-svc
       - url: http://localhost:8083/api/v1
         description: medical-svc
+      - url: http://localhost:8084/api/v1
+        description: notification-svc (database NOT_USED)
     get:
       tags: [Sistem]
       summary: Cek service dan koneksi database
@@ -283,6 +290,48 @@ paths:
         "400": { $ref: "#/components/responses/BadRequest" }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
+
+  /patients/import:
+    post:
+      tags: [Pasien]
+      summary: Import pasien dari file CSV (ADMIN)
+      description: |
+        Baris pertama berisi judul kolom: `nik,no_bpjs,full_name,birth_date,gender`, boleh ditambah
+        `phone` dan `address`. Maksimal 20 MB dan 100.000 baris. Aturan tiap baris sama dengan
+        `POST /patients`. Baris yang salah atau sudah terdaftar dicatat di `errors` (maksimal 100 ditampilkan)
+        tanpa menghentikan baris lain. Semua pasien masuk ke Puskesmas pemilik token.
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [file]
+              properties:
+                file:
+                  type: string
+                  format: binary
+                  description: File .csv
+      responses:
+        "200":
+          description: Import selesai, mungkin dengan sebagian baris gagal.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/Envelope"
+                  - type: object
+                    properties:
+                      data: { $ref: "#/components/schemas/ImportSummary" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "413":
+          description: File lebih dari 20 MB.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorResponse" }
 
   /patients/{id}:
     parameters:
@@ -536,7 +585,7 @@ paths:
           description: Saring berdasarkan jenis aksi.
           schema:
             type: string
-            enum: [LOGIN, CREATE_PATIENT, UPDATE_PATIENT, CREATE_VISIT, CREATE_DIAGNOSIS, CREATE_PRESCRIPTION, CREATE_USER, UPLOAD_USER_PHOTO]
+            enum: [LOGIN, CREATE_PATIENT, UPDATE_PATIENT, CREATE_VISIT, CREATE_DIAGNOSIS, CREATE_PRESCRIPTION, CREATE_USER, UPLOAD_USER_PHOTO, SEND_SATUSEHAT, IMPORT_PATIENTS]
       responses:
         "200":
           description: Daftar catatan audit, terbaru lebih dulu.
@@ -727,6 +776,114 @@ paths:
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
+
+  /visits/{id}/fhir:
+    servers:
+      - url: http://localhost:8083/api/v1
+        description: medical-svc
+    parameters:
+      - $ref: "#/components/parameters/Id"
+    get:
+      tags: [SATUSEHAT]
+      summary: Pratinjau rekam medis kunjungan dalam format HL7 FHIR (ADMIN, DOKTER)
+      description: |
+        Menyusun Bundle FHIR tanpa mengirimnya: Patient (NIK dan no BPJS sebagai identifier),
+        Organization, Practitioner, Location, Encounter, Observation (TTV, kode LOINC),
+        Condition (ICD-10), dan MedicationRequest. Bisa dipakai pada status kunjungan apa pun;
+        resource yang datanya belum ada (misalnya resep) tidak ikut.
+      responses:
+        "200":
+          description: Bundle FHIR.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/Envelope"
+                  - type: object
+                    properties:
+                      data: { $ref: "#/components/schemas/FHIRBundle" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+
+  /visits/{id}/satusehat:
+    servers:
+      - url: http://localhost:8083/api/v1
+        description: medical-svc
+    parameters:
+      - $ref: "#/components/parameters/Id"
+    post:
+      tags: [SATUSEHAT]
+      summary: Kirim kunjungan yang sudah selesai ke SATUSEHAT (ADMIN, DOKTER)
+      description: |
+        Hanya kunjungan berstatus COMPLETED, dan setiap kunjungan hanya bisa terkirim sekali.
+        Langkahnya: minta token OAuth2, cari nomor IHS pasien dari NIK (GET), lalu kirim Bundle (POST).
+        Di laptop, SATUSEHAT diganti simulator `satusehat-sim` di port 8085.
+      responses:
+        "201":
+          description: Terkirim.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/Envelope"
+                  - type: object
+                    properties:
+                      data: { $ref: "#/components/schemas/SatusehatResult" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409":
+          description: Kunjungan belum COMPLETED, sudah pernah dikirim, atau sedang dikirim.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorResponse" }
+        "422":
+          description: "Pasien belum terdaftar di SATUSEHAT (simulator: NIK berawalan 99)."
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorResponse" }
+        "502":
+          description: SATUSEHAT menolak data atau memberi jawaban yang tidak valid.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorResponse" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+
+  /notifications/stream:
+    servers:
+      - url: http://localhost:8084/api/v1
+        description: notification-svc
+    get:
+      tags: [Notifikasi]
+      summary: Berlangganan notifikasi real-time (Server-Sent Events)
+      description: |
+        Koneksi dibiarkan terbuka. Server mengirim event `connected` di awal, lalu event
+        `notification` setiap ada kejadian di Puskesmas yang sama dengan token
+        (VISIT_REGISTERED, TTV_DONE, VISIT_EXAMINED, MEDICAL_RECORD_FINALIZED).
+        Komentar `: ping` dikirim tiap 15 detik; server menutup koneksi setelah 30 menit.
+
+        Swagger UI tidak bisa menampilkan stream; coba lewat Postman atau
+        `curl -N -H "Authorization: Bearer <token>" http://localhost:8084/api/v1/notifications/stream`.
+      responses:
+        "200":
+          description: Stream event.
+          content:
+            text/event-stream:
+              schema:
+                type: string
+                example: |
+                  event:connected
+                  data:{"message":"terhubung ke notifikasi Puskesmas"}
+
+                  event:notification
+                  data:{"event":"VISIT_REGISTERED","message":"Pasien baru terdaftar dengan nomor antrean A-001","visit_id":"...","queue_code":"A-001","created_at":"..."}
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "503": { $ref: "#/components/responses/Unavailable" }
 
 components:
   securitySchemes:
@@ -1099,3 +1256,50 @@ components:
         - type: object
           properties:
             data: { $ref: "#/components/schemas/Prescription" }
+    FHIRBundle:
+      type: object
+      description: Bundle HL7 FHIR R4 bertipe transaction.
+      properties:
+        resourceType: { type: string, example: Bundle }
+        type: { type: string, example: transaction }
+        entry:
+          type: array
+          items:
+            type: object
+            properties:
+              fullUrl: { type: string, example: "urn:uuid:3f1c..." }
+              resource:
+                type: object
+                additionalProperties: true
+                description: Patient, Organization, Practitioner, Location, Encounter, Observation, Condition, atau MedicationRequest.
+              request:
+                type: object
+                properties:
+                  method: { type: string, example: POST }
+                  url: { type: string, example: Encounter }
+    SatusehatResult:
+      type: object
+      properties:
+        visit_id: { type: string, format: uuid }
+        status: { type: string, example: SENT }
+        patient_ihs: { type: string, example: P02478375538 }
+        encounter_id: { type: string, format: uuid }
+        resource_count: { type: integer, example: 11 }
+        sent_at: { type: string, format: date-time }
+    ImportSummary:
+      type: object
+      properties:
+        total_rows: { type: integer, example: 10 }
+        imported: { type: integer, example: 8 }
+        failed: { type: integer, example: 2 }
+        errors:
+          type: array
+          items:
+            type: object
+            properties:
+              line: { type: integer, example: 4 }
+              nik: { type: string, example: "3171********0003" }
+              message: { type: string, example: "NIK harus terdiri dari tepat 16 digit angka" }
+        errors_truncated: { type: boolean, description: "true jika error lebih dari 100 dan sisanya tidak ditampilkan" }
+        workers: { type: integer, example: 8 }
+        duration_ms: { type: integer, example: 1250 }
